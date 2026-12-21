@@ -687,26 +687,26 @@ public sealed partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(changelog))
         {
             changelog = LocalizationService.T(
-                @"### Zapret Mirrly GUI v2.1.3
+                @"### Zapret Mirrly GUI v2.1.4
 
-Изменения по сравнению с v2.1.2:
-• **Сохранение и живое применение списков (`ListFileHelper`, `ListsViewModel`)**:
-  - Устранена запись одиночного символа `\r` из редактора WinUI 3 без `\n` и удалена запись UTF-8 BOM (`EF BB BF`), из-за которых `winws2.exe` склеивал строки и пропускал правила.
-  - Сохраняются все изменённые списки сразу с автоматическим перезапуском активного процесса `winws2.exe` или службы Windows `zapret` и честным отображением ошибок записи.
-• **Выбор миграции списков при обновлении (`AssetsExtractor`, `ListsMigrationOverlay`)**:
-  - Обнаружение перехода версии больше не затирает существующие списки при первом запуске и предлагает 3 варианта: сохранить текущие, обновить только системные (с сохранением `*-user.txt`) или заменить все, с автобэкапом в `LocalAppData\ZapretMirrlyGUI\backups\`.
-• **Виртуализированный редактор больших списков (`ListsPage`, до 1 000 000+ строк)**:
-  - Списки от 1 500 строк / 100 КБ (включая `ipset-all.txt` и пользовательские базы на 1 000 000 доменов) подгружаются лениво и потоково в фоне, а в UI отображаются страницами по 500 строк в виртуализированном `ListView` с быстрым добавлением/удалением, фоновым поиском и потоковой записью без аллокаций в LOH.",
-                @"### Zapret Mirrly GUI v2.1.3
+Изменения по сравнению с v2.1.3:
+• **Миграция репозитория и обновлений на `MirrlyDev`**:
+  - Ссылки `AppUpdateService`, `InstallEngine` (`URLInfoAbout`), `README.md`, `CONTRIBUTING.md` и `.github/SECURITY.md` переведены на организацию `MirrlyDev/zapret-mirrly-gui` и портал `https://mirrlydev.github.io/Mirrly-TG-Proxy-Web/`.
+• **Обновление раздела поддержки и экосистемы (`SupportPage.xaml`, `AssetsExtractor.cs`)**:
+  - Добавлены встроенные иконки приложений экосистемы Mirrly (`app_proxy.png`, `app_mirrlygram.png`, `app_tgproxy.png`, `app_mirrly.png`, `app_bench.png`, `app_engine.png`).
+  - Добавлен блок криптокошельков USDT с копированием адреса в буфер обмена и уведомлением для программ экранного доступа.
+• **Локализация (`LocalizationService.cs`)**:
+  - Обновлены строки RU/EN для раздела поддержки и версии `v2.1.4`.",
+                @"### Zapret Mirrly GUI v2.1.4
 
-Changes since v2.1.2:
-• **Reliable list saving and live apply (`ListFileHelper`, `ListsViewModel`)**:
-  - Fixed WinUI 3 `TextBox` CR-only (`\r`) newlines and removed UTF-8 BOM (`EF BB BF`) writes that broke `winws2.exe` line parsing.
-  - Saves all modified lists at once, restarts the active `winws2.exe` process or `zapret` Windows service automatically, and reports save/apply errors accurately.
-• **Upgrade list migration choice (`AssetsExtractor`, `ListsMigrationOverlay`)**:
-  - Detects version upgrades without overwriting existing lists on startup and lets you choose to keep your lists, update system lists while keeping `*-user.txt`, or replace all with automatic backup in `LocalAppData\ZapretMirrlyGUI\backups\`.
-• **Paged virtualized large-list mode (`ListsPage`, up to 1,000,000+ lines)**:
-  - Lists over 1,500 lines / 100 KB (including `ipset-all.txt` and 1M-domain files) load lazily via streaming I/O and render in 500-row virtualized pages with quick add/delete, background search, and zero-LOH streaming writes.");
+Changes since v2.1.3:
+• **Repository and updater migration to `MirrlyDev`**:
+  - Updated `AppUpdateService`, `InstallEngine` (`URLInfoAbout`), `README.md`, `CONTRIBUTING.md`, and `.github/SECURITY.md` URLs to `MirrlyDev/zapret-mirrly-gui` and `https://mirrlydev.github.io/Mirrly-TG-Proxy-Web/`.
+• **Support and ecosystem section updates (`SupportPage.xaml`, `AssetsExtractor.cs`)**:
+  - Added bundled ecosystem app icons (`app_proxy.png`, `app_mirrlygram.png`, `app_tgproxy.png`, `app_mirrly.png`, `app_bench.png`, `app_engine.png`).
+  - Added USDT crypto wallet cards with clipboard copy confirmation and screen-reader announcements.
+• **Localization (`LocalizationService.cs`)**:
+  - Updated RU/EN strings for the support page and `v2.1.4`.");
         }
 
         ShowVersionModal(

@@ -30,60 +30,161 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Left: Clean QR Card -->
-                <Border Grid.Column="0" x:Name="SupportQrHeroCard" Style="{StaticResource GlassCardStyle}" Padding="20" VerticalAlignment="Top">
-                    <StackPanel Spacing="14" HorizontalAlignment="Stretch">
-                        <StackPanel Spacing="2" HorizontalAlignment="Center">
-                            <TextBlock Text="ПОДДЕРЖАТЬ РАЗРАБОТЧИКА" Style="{StaticResource SectionEyebrowStyle}" HorizontalAlignment="Center" />
-                            <TextBlock Text="CloudTips" Style="{StaticResource MirrlyTextLargeStyle}" HorizontalAlignment="Center" />
-                            <TextBlock Text="СБП и Mir Pay" Style="{StaticResource MirrlyTextSmallStyle}" HorizontalAlignment="Center" />
+                <!-- Left: Clean QR Card + Crypto Card -->
+                <StackPanel Grid.Column="0" Spacing="14" VerticalAlignment="Top">
+                    <Border x:Name="SupportQrHeroCard" Style="{StaticResource GlassCardStyle}" Padding="20" VerticalAlignment="Top">
+                        <StackPanel Spacing="14" HorizontalAlignment="Stretch">
+                            <StackPanel Spacing="2" HorizontalAlignment="Center">
+                                <TextBlock Text="ПОДДЕРЖАТЬ РАЗРАБОТЧИКА" Style="{StaticResource SectionEyebrowStyle}" HorizontalAlignment="Center" />
+                                <TextBlock Text="CloudTips" Style="{StaticResource MirrlyTextLargeStyle}" HorizontalAlignment="Center" />
+                                <TextBlock Text="СБП и Mir Pay" Style="{StaticResource MirrlyTextSmallStyle}" HorizontalAlignment="Center" />
+                            </StackPanel>
+
+                            <Border Width="220" Height="220" Background="#FCFAF7" BorderBrush="{ThemeResource BrandAlphaBorder}" BorderThickness="1" CornerRadius="12" Padding="8" HorizontalAlignment="Center">
+                                <Image x:Name="QrCodeImage" Width="204" Height="204" Stretch="Uniform" AutomationProperties.Name="QR-код CloudTips для поддержки разработки" />
+                            </Border>
+
+                            <TextBlock Text="Отсканируйте QR-код камерой или откройте страницу оплаты."
+                                       Style="{StaticResource MirrlyTextSmallStyle}"
+                                       TextAlignment="Center" />
+
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <Button Grid.Column="0"
+                                        Tag="https://pay.cloudtips.ru/p/e8c24aee"
+                                        Click="DonateButton_Click"
+                                        services:MotionBehavior.PressScale="True"
+                                        Style="{StaticResource PremiumAccentButtonStyle}"
+                                        HorizontalAlignment="Stretch"
+                                        Height="38">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                        <FontIcon Glyph="&#xEB52;" FontSize="13" VerticalAlignment="Center" />
+                                        <TextBlock Text="Открыть CloudTips" VerticalAlignment="Center" FontWeight="SemiBold" />
+                                    </StackPanel>
+                                </Button>
+
+                                <Button Grid.Column="1"
+                                        x:Name="CopyDonateLinkButton"
+                                        Click="CopyDonateLinkButton_Click"
+                                        services:MotionBehavior.PressScale="True"
+                                        Style="{StaticResource SecondaryActionButtonStyle}"
+                                        Width="38"
+                                        Height="38"
+                                        Padding="0"
+                                        AutomationProperties.Name="Скопировать ссылку CloudTips"
+                                        ToolTipService.ToolTip="Скопировать ссылку CloudTips">
+                                    <FontIcon x:Name="CopyDonateIcon" Glyph="&#xE8C8;" FontSize="13" AutomationProperties.AccessibilityView="Raw" />
+                                </Button>
+                            </Grid>
+
+                            <Border Style="{StaticResource HairlineDividerStyle}" />
+
+                            <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
+                                <HyperlinkButton Content="Яндекс Чаевые" NavigateUri="https://tips.yandex.ru/guest/payment/3754149" Padding="4,2" FontSize="12" />
+                                <TextBlock Text="·" Style="{StaticResource MirrlyTextSmallStyle}" VerticalAlignment="Center" />
+                                <HyperlinkButton Content="DaLink" NavigateUri="https://dalink.to/cartneyzix" Padding="4,2" FontSize="12" />
+                            </StackPanel>
                         </StackPanel>
+                    </Border>
 
-                        <Border Width="220" Height="220" Background="#FCFAF7" BorderBrush="{ThemeResource BrandAlphaBorder}" BorderThickness="1" CornerRadius="12" Padding="8" HorizontalAlignment="Center">
-                            <Image x:Name="QrCodeImage" Width="204" Height="204" Stretch="Uniform" AutomationProperties.Name="QR-код CloudTips для поддержки разработки" />
-                        </Border>
+                    <!-- Crypto (USDT) Donation Card -->
+                    <Border x:Name="SupportCryptoCard" Style="{StaticResource GlassCardStyle}" Padding="16">
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="КРИПТОВАЛЮТА (USDT)" Style="{StaticResource SectionEyebrowStyle}" />
 
-                        <TextBlock Text="Отсканируйте QR-код камерой или откройте страницу оплаты."
-                                   Style="{StaticResource MirrlyTextSmallStyle}"
-                                   TextAlignment="Center" />
+                            <StackPanel Spacing="8">
+                                <!-- TON -->
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <Ellipse Width="7" Height="7" Fill="#0098EA" VerticalAlignment="Center" />
+                                            <TextBlock Text="TON" FontSize="12.5" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                        <TextBlock Text="UQB7l8...OOOiN"
+                                                   FontFamily="Consolas"
+                                                   FontSize="11.5"
+                                                   Foreground="{ThemeResource TextSecondaryBrush}"
+                                                   ToolTipService.ToolTip="UQB7l819Ov3h35PGVn2O35xiDZhMSenXbTVyDFYmA22OOOiN" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1"
+                                            Tag="UQB7l819Ov3h35PGVn2O35xiDZhMSenXbTVyDFYmA22OOOiN"
+                                            Click="CopyCryptoAddress_Click"
+                                            services:MotionBehavior.PressScale="True"
+                                            Style="{StaticResource SecondaryActionButtonStyle}"
+                                            Width="32"
+                                            Height="32"
+                                            Padding="0"
+                                            AutomationProperties.Name="Скопировать адрес USDT (TON)"
+                                            ToolTipService.ToolTip="UQB7l819Ov3h35PGVn2O35xiDZhMSenXbTVyDFYmA22OOOiN">
+                                        <FontIcon Glyph="&#xE8C8;" FontSize="12" AutomationProperties.AccessibilityView="Raw" />
+                                    </Button>
+                                </Grid>
 
-                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                            <Button Grid.Column="0"
-                                    Tag="https://pay.cloudtips.ru/p/e8c24aee"
-                                    Click="DonateButton_Click"
-                                    services:MotionBehavior.PressScale="True"
-                                    Style="{StaticResource PremiumAccentButtonStyle}"
-                                    HorizontalAlignment="Stretch"
-                                    Height="38">
-                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
-                                    <FontIcon Glyph="&#xEB52;" FontSize="13" VerticalAlignment="Center" />
-                                    <TextBlock Text="Открыть CloudTips" VerticalAlignment="Center" FontWeight="SemiBold" />
-                                </StackPanel>
-                            </Button>
+                                <Border Style="{StaticResource HairlineDividerStyle}" />
 
-                            <Button Grid.Column="1"
-                                    x:Name="CopyDonateLinkButton"
-                                    Click="CopyDonateLinkButton_Click"
-                                    services:MotionBehavior.PressScale="True"
-                                    Style="{StaticResource SecondaryActionButtonStyle}"
-                                    Width="38"
-                                    Height="38"
-                                    Padding="0"
-                                    AutomationProperties.Name="Скопировать ссылку CloudTips"
-                                    ToolTipService.ToolTip="Скопировать ссылку CloudTips">
-                                <FontIcon x:Name="CopyDonateIcon" Glyph="&#xE8C8;" FontSize="13" AutomationProperties.AccessibilityView="Raw" />
-                            </Button>
-                        </Grid>
+                                <!-- TRON (TRC20) -->
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <Ellipse Width="7" Height="7" Fill="#EF4444" VerticalAlignment="Center" />
+                                            <TextBlock Text="TRON · TRC20" FontSize="12.5" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                        <TextBlock Text="TJM5rw...gNHdX"
+                                                   FontFamily="Consolas"
+                                                   FontSize="11.5"
+                                                   Foreground="{ThemeResource TextSecondaryBrush}"
+                                                   ToolTipService.ToolTip="TJM5rwzE3YDn6txr9mA85BkVpoaQ1gNHdX" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1"
+                                            Tag="TJM5rwzE3YDn6txr9mA85BkVpoaQ1gNHdX"
+                                            Click="CopyCryptoAddress_Click"
+                                            services:MotionBehavior.PressScale="True"
+                                            Style="{StaticResource SecondaryActionButtonStyle}"
+                                            Width="32"
+                                            Height="32"
+                                            Padding="0"
+                                            AutomationProperties.Name="Скопировать адрес USDT (TRC20)"
+                                            ToolTipService.ToolTip="TJM5rwzE3YDn6txr9mA85BkVpoaQ1gNHdX">
+                                        <FontIcon Glyph="&#xE8C8;" FontSize="12" AutomationProperties.AccessibilityView="Raw" />
+                                    </Button>
+                                </Grid>
 
-                        <Border Style="{StaticResource HairlineDividerStyle}" />
+                                <Border Style="{StaticResource HairlineDividerStyle}" />
 
-                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Center">
-                            <HyperlinkButton Content="Яндекс Чаевые" NavigateUri="https://tips.yandex.ru/guest/payment/3754149" Padding="4,2" FontSize="12" />
-                            <TextBlock Text="·" Style="{StaticResource MirrlyTextSmallStyle}" VerticalAlignment="Center" />
-                            <HyperlinkButton Content="DaLink" NavigateUri="https://dalink.to/cartneyzix" Padding="4,2" FontSize="12" />
+                                <!-- Ethereum (ERC20) -->
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <Ellipse Width="7" Height="7" Fill="#818CF8" VerticalAlignment="Center" />
+                                            <TextBlock Text="Ethereum · ERC20" FontSize="12.5" FontWeight="SemiBold" />
+                                        </StackPanel>
+                                        <TextBlock Text="0x8b84...c2D6"
+                                                   FontFamily="Consolas"
+                                                   FontSize="11.5"
+                                                   Foreground="{ThemeResource TextSecondaryBrush}"
+                                                   ToolTipService.ToolTip="0x8b84c9364e9098EB001815ad6ccDcf0Ac336c2D6" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1"
+                                            Tag="0x8b84c9364e9098EB001815ad6ccDcf0Ac336c2D6"
+                                            Click="CopyCryptoAddress_Click"
+                                            services:MotionBehavior.PressScale="True"
+                                            Style="{StaticResource SecondaryActionButtonStyle}"
+                                            Width="32"
+                                            Height="32"
+                                            Padding="0"
+                                            AutomationProperties.Name="Скопировать адрес USDT (ERC20)"
+                                            ToolTipService.ToolTip="0x8b84c9364e9098EB001815ad6ccDcf0Ac336c2D6">
+                                        <FontIcon Glyph="&#xE8C8;" FontSize="12" AutomationProperties.AccessibilityView="Raw" />
+                                    </Button>
+                                </Grid>
+                            </StackPanel>
+
+                            <TextBlock Text="Отправляйте только USDT в выбранной сети."
+                                       Style="{StaticResource MirrlyTextSmallStyle}"
+                                       FontSize="11"
+                                       Opacity="0.82" />
                         </StackPanel>
-                    </StackPanel>
-                </Border>
+                    </Border>
+                </StackPanel>
 
                 <!-- Right: Core Technologies + Mirrly Ecosystem -->
                 <StackPanel Grid.Column="1" x:Name="SupportRightColumn" Spacing="16">
@@ -116,7 +217,7 @@
                                         <TextBlock Text="mirrlyengine (Rust)" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
                                         <TextBlock Text="Нативное ядро Telegram-прокси (MTProto и SOCKS5) со встроенным DoH, Auto-Pilot и балансировкой Anycast CDN." Style="{StaticResource MirrlyTextSmallStyle}" />
                                     </StackPanel>
-                                    <HyperlinkButton Grid.Column="2" Content="GitHub" NavigateUri="https://github.com/joycecurcirt539-dot/mirrlyengine" Padding="4,2" VerticalAlignment="Center" />
+                                    <HyperlinkButton Grid.Column="2" Content="GitHub" NavigateUri="https://github.com/MirrlyDev/mirrlyengine" Padding="4,2" VerticalAlignment="Center" />
                                 </Grid>
 
                                 <Border Style="{StaticResource HairlineDividerStyle}" />
@@ -163,59 +264,117 @@
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
                                 <RowDefinition Height="Auto" />
+                                <RowDefinition Height="Auto" />
                             </Grid.RowDefinitions>
 
+                            <!-- 1. Mirrly Proxy (Windows) -->
                             <Border Grid.Column="0" Grid.Row="0" Style="{StaticResource GlassCardStyle}" Padding="14">
-                                <StackPanel Spacing="4">
-                                    <Grid ColumnDefinitions="*,Auto">
-                                        <TextBlock Grid.Column="0" Text="Mirrly TG Proxy (Android)" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
-                                        <HyperlinkButton Grid.Column="1" Content="GitHub" NavigateUri="https://github.com/joycecurcirt539-dot/Mirrly-TG-Proxy" Padding="0" />
-                                    </Grid>
-                                    <TextBlock Text="Мобильный MTProto и SOCKS5 прокси для Android на том же ядре mirrlyengine." Style="{StaticResource MirrlyTextSmallStyle}" />
-                                </StackPanel>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" BorderBrush="{ThemeResource IconBorderBrush}" BorderThickness="1" VerticalAlignment="Top">
+                                        <Image x:Name="EcoIcon_proxy" Width="32" Height="32" Stretch="UniformToFill" AutomationProperties.Name="Mirrly Proxy" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="4">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Grid.Column="0" Text="Mirrly Proxy (Windows)" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
+                                            <HyperlinkButton Grid.Column="1" Content="GitHub" NavigateUri="https://github.com/MirrlyDev/Mirrly-Proxy/releases/latest" Padding="0" />
+                                        </Grid>
+                                        <TextBlock Text="Настольный шлюз Telegram (MTProto, SOCKS5) и WARP MASQUE VPN для Windows." Style="{StaticResource MirrlyTextSmallStyle}" />
+                                    </StackPanel>
+                                </Grid>
                             </Border>
 
+                            <!-- 2. MirrlyGram (Android) -->
                             <Border Grid.Column="1" Grid.Row="0" Style="{StaticResource GlassCardStyle}" Padding="14">
-                                <StackPanel Spacing="4">
-                                    <Grid ColumnDefinitions="*,Auto">
-                                        <TextBlock Grid.Column="0" Text="MirrlyGram (Android)" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
-                                        <HyperlinkButton Grid.Column="1" Content="GitHub" NavigateUri="https://github.com/joycecurcirt539-dot/MirrlyGram" Padding="0" />
-                                    </Grid>
-                                    <TextBlock Text="Открытый клиент Telegram со встроенным ядром mirrlyengine, заметками и Яндекс Картами." Style="{StaticResource MirrlyTextSmallStyle}" />
-                                </StackPanel>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" BorderBrush="{ThemeResource IconBorderBrush}" BorderThickness="1" VerticalAlignment="Top">
+                                        <Image x:Name="EcoIcon_mirrlygram" Width="32" Height="32" Stretch="UniformToFill" AutomationProperties.Name="MirrlyGram" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="4">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Grid.Column="0" Text="MirrlyGram (Android)" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
+                                            <HyperlinkButton Grid.Column="1" Content="GitHub" NavigateUri="https://github.com/MirrlyDev/MirrlyGram/releases/latest" Padding="0" />
+                                        </Grid>
+                                        <TextBlock Text="Открытый клиент Telegram со встроенным ядром mirrlyengine, заметками и Яндекс Картами." Style="{StaticResource MirrlyTextSmallStyle}" />
+                                    </StackPanel>
+                                </Grid>
                             </Border>
 
+                            <!-- 3. Mirrly TG Proxy (Android) -->
                             <Border Grid.Column="0" Grid.Row="1" Style="{StaticResource GlassCardStyle}" Padding="14">
-                                <StackPanel Spacing="4">
-                                    <Grid ColumnDefinitions="*,Auto">
-                                        <TextBlock Grid.Column="0" Text="MirrlyBench" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
-                                        <HyperlinkButton Grid.Column="1" Content="GitHub" NavigateUri="https://github.com/joycecurcirt539-dot/MirrlyBench" Padding="0" />
-                                    </Grid>
-                                    <TextBlock Text="Кроссплатформенный стенд тестирования и A/B-сравнения mirrlyengine для Android и ПК." Style="{StaticResource MirrlyTextSmallStyle}" />
-                                </StackPanel>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" BorderBrush="{ThemeResource IconBorderBrush}" BorderThickness="1" VerticalAlignment="Top">
+                                        <Image x:Name="EcoIcon_tgproxy" Width="32" Height="32" Stretch="UniformToFill" AutomationProperties.Name="Mirrly TG Proxy" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="4">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Grid.Column="0" Text="Mirrly TG Proxy (Android)" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
+                                            <HyperlinkButton Grid.Column="1" Content="GitHub" NavigateUri="https://github.com/MirrlyDev/Mirrly-TG-Proxy/releases/latest" Padding="0" />
+                                        </Grid>
+                                        <TextBlock Text="Мобильный MTProto и SOCKS5 прокси для Android на том же ядре mirrlyengine." Style="{StaticResource MirrlyTextSmallStyle}" />
+                                    </StackPanel>
+                                </Grid>
                             </Border>
 
+                            <!-- 4. Mirrly (Windows - last among PC apps) -->
                             <Border Grid.Column="1" Grid.Row="1" Style="{StaticResource GlassCardStyle}" Padding="14">
-                                <StackPanel Spacing="4">
-                                    <Grid ColumnDefinitions="*,Auto">
-                                        <TextBlock Grid.Column="0" Text="Mirrly" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
-                                        <HyperlinkButton Grid.Column="1" Content="GitHub" NavigateUri="https://github.com/joycecurcirt539-dot/Mirrly" Padding="0" />
-                                    </Grid>
-                                    <TextBlock Text="Клиент зеркалирования экрана Android для Windows (USB / Wi-Fi QR) на базе scrcpy." Style="{StaticResource MirrlyTextSmallStyle}" />
-                                </StackPanel>
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" BorderBrush="{ThemeResource IconBorderBrush}" BorderThickness="1" VerticalAlignment="Top">
+                                        <Image x:Name="EcoIcon_mirrly" Width="32" Height="32" Stretch="UniformToFill" AutomationProperties.Name="Mirrly" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="4">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Grid.Column="0" Text="Mirrly (Windows)" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
+                                            <HyperlinkButton Grid.Column="1" Content="GitHub" NavigateUri="https://github.com/MirrlyDev/Mirrly/releases/latest" Padding="0" />
+                                        </Grid>
+                                        <TextBlock Text="Клиент зеркалирования экрана Android для Windows (USB / Wi-Fi QR) на базе scrcpy." Style="{StaticResource MirrlyTextSmallStyle}" />
+                                    </StackPanel>
+                                </Grid>
                             </Border>
 
+                            <!-- 5. MirrlyBench -->
                             <Border Grid.Column="0" Grid.Row="2" Style="{StaticResource GlassCardStyle}" Padding="14">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" BorderBrush="{ThemeResource IconBorderBrush}" BorderThickness="1" VerticalAlignment="Top">
+                                        <Image x:Name="EcoIcon_bench" Width="32" Height="32" Stretch="UniformToFill" AutomationProperties.Name="MirrlyBench" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="4">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Grid.Column="0" Text="MirrlyBench" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
+                                            <HyperlinkButton Grid.Column="1" Content="GitHub" NavigateUri="https://github.com/MirrlyDev/MirrlyBench/releases/latest" Padding="0" />
+                                        </Grid>
+                                        <TextBlock Text="Кроссплатформенный стенд тестирования и A/B-сравнения mirrlyengine для Android и ПК." Style="{StaticResource MirrlyTextSmallStyle}" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- 6. mirrlyengine -->
+                            <Border Grid.Column="1" Grid.Row="2" Style="{StaticResource GlassCardStyle}" Padding="14">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                    <Border Grid.Column="0" Width="32" Height="32" CornerRadius="8" BorderBrush="{ThemeResource IconBorderBrush}" BorderThickness="1" VerticalAlignment="Top">
+                                        <Image x:Name="EcoIcon_engine" Width="32" Height="32" Stretch="UniformToFill" AutomationProperties.Name="mirrlyengine" />
+                                    </Border>
+                                    <StackPanel Grid.Column="1" Spacing="4">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Grid.Column="0" Text="mirrlyengine (Rust)" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
+                                            <HyperlinkButton Grid.Column="1" Content="GitHub" NavigateUri="https://github.com/MirrlyDev/mirrlyengine" Padding="0" />
+                                        </Grid>
+                                        <TextBlock Text="Единое сетевое ядро Telegram-прокси на Rust (Tokio, rustls, h2) для пяти ОС." Style="{StaticResource MirrlyTextSmallStyle}" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- 7. Portal & Author -->
+                            <Border Grid.Column="0" Grid.Row="3" Style="{StaticResource GlassCardStyle}" Padding="14">
                                 <StackPanel Spacing="4">
                                     <Grid ColumnDefinitions="*,Auto">
                                         <TextBlock Grid.Column="0" Text="MirrlyDev (Сайт)" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
-                                        <HyperlinkButton Grid.Column="1" Content="Сайт" NavigateUri="https://joycecurcirt539-dot.github.io/Mirrly-TG-Proxy-Web/" Padding="0" />
+                                        <HyperlinkButton Grid.Column="1" Content="Сайт" NavigateUri="https://mirrlydev.github.io/Mirrly-TG-Proxy-Web/" Padding="0" />
                                     </Grid>
                                     <TextBlock Text="Единый официальный портал всех проектов, релизов и документации экосистемы MirrlyDev." Style="{StaticResource MirrlyTextSmallStyle}" />
                                 </StackPanel>
                             </Border>
 
-                            <Border Grid.Column="1" Grid.Row="2" Style="{StaticResource GlassCardStyle}" Padding="14">
+                            <Border Grid.Column="1" Grid.Row="3" Style="{StaticResource GlassCardStyle}" Padding="14">
                                 <StackPanel Spacing="4">
                                     <Grid ColumnDefinitions="*,Auto">
                                         <TextBlock Grid.Column="0" Text="Автор: joycecurcirt539-dot" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
@@ -224,7 +383,7 @@
                                             <HyperlinkButton Content="GitHub" NavigateUri="https://github.com/joycecurcirt539-dot" Padding="0" />
                                         </StackPanel>
                                     </Grid>
-                                    <TextBlock Text="Zapret Mirrly GUI v2.1.3 — оболочка для winws2 (Flowseal v2.0) и mirrlyengine." Style="{StaticResource MirrlyTextSmallStyle}" />
+                                    <TextBlock Text="Zapret Mirrly GUI v2.1.4 — оболочка для winws2 (Flowseal v2.0) и mirrlyengine." Style="{StaticResource MirrlyTextSmallStyle}" />
                                 </StackPanel>
                             </Border>
                         </Grid>
@@ -234,7 +393,7 @@
 
             <!-- Compact Footer -->
             <Border Grid.Row="2" Style="{StaticResource GlassCardStyle}" Padding="14,10">
-                <TextBlock Text="Zapret Mirrly GUI v2.1.3  •  Flowseal zapret2 + mirrlyengine" Style="{StaticResource MirrlyTextSmallStyle}" HorizontalAlignment="Center" />
+                <TextBlock Text="Zapret Mirrly GUI v2.1.4  •  Flowseal zapret2 + mirrlyengine" Style="{StaticResource MirrlyTextSmallStyle}" HorizontalAlignment="Center" />
             </Border>
         </Grid>
     </ScrollViewer>

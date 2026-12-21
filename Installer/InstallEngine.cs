@@ -17,7 +17,7 @@ internal static class InstallEngine
 {
     public const string AppDisplayName = "Zapret Mirrly GUI";
     public const string AppPublisher = "MirrlyDev";
-    public const string AppVersion = "2.1.3";
+    public const string AppVersion = "2.1.4";
     public const string AppExeName = "ZapretMirrlyGUI.exe";
     public const string UninstallExeName = "Uninstall.exe";
     public const string InstallManifestFileName = ".zapret-mirrly-install-manifest.txt";
@@ -380,7 +380,7 @@ internal static class InstallEngine
             key.SetValue("EstimatedSize", (int)Math.Max(1, bytes / 1024), RegistryValueKind.DWord);
             key.SetValue("NoModify", 1, RegistryValueKind.DWord);
             key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-            key.SetValue("URLInfoAbout", "https://github.com/joycecurcirt539-dot/zapret-mirrly-gui", RegistryValueKind.String);
+            key.SetValue("URLInfoAbout", "https://github.com/MirrlyDev/zapret-mirrly-gui", RegistryValueKind.String);
         }
         catch { }
     }

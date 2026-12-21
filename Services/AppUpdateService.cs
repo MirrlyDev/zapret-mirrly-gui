@@ -37,8 +37,8 @@ public class GuiUpdateResult
 
 public static class AppUpdateService
 {
-    public const string CurrentGuiVersion = "2.1.3";
-    private const string ReleasesUrl = "https://api.github.com/repos/joycecurcirt539-dot/zapret-mirrly-gui/releases";
+    public const string CurrentGuiVersion = "2.1.4";
+    private const string ReleasesUrl = "https://api.github.com/repos/MirrlyDev/zapret-mirrly-gui/releases";
 
     public static GuiUpdateResult? LastCheckResult { get; set; }
 
@@ -48,7 +48,7 @@ public static class AppUpdateService
         {
             CurrentVersion = CurrentGuiVersion,
             LatestVersion = CurrentGuiVersion,
-            DownloadUrl = "https://github.com/joycecurcirt539-dot/zapret-mirrly-gui/releases"
+            DownloadUrl = "https://github.com/MirrlyDev/zapret-mirrly-gui/releases"
         };
 
         try

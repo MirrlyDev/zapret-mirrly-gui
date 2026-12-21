@@ -4,7 +4,7 @@
 
 ## С чего начать
 
-1. Убедись что проблемы/идеи нет в [Issues](https://github.com/joycecurcirt539-dot/zapret-mirrly-gui/issues)
+1. Убедись что проблемы/идеи нет в [Issues](https://github.com/MirrlyDev/zapret-mirrly-gui/issues)
 2. Открой новый Issue с описанием бага или предложения
 3. Форкни репозиторий и создай ветку от `main`
 
@@ -17,7 +17,7 @@
 ## Как запустить проект локально
 
 ```bash
-git clone https://github.com/joycecurcirt539-dot/zapret-mirrly-gui.git
+git clone https://github.com/MirrlyDev/zapret-mirrly-gui.git
 cd zapret-mirrly-gui
 dotnet restore
 dotnet run

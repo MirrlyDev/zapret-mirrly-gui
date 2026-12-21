@@ -4,6 +4,19 @@
 
 ---
 
+## [v2.1.4] — 2026-12-21
+### Миграция на MirrlyDev, иконки экосистемы и раздел поддержки
+
+* **Миграция репозитория и обновлений на `MirrlyDev`**:
+  * Адреса API обновлений (`Services\AppUpdateService.cs`), ссылка `URLInfoAbout` в установщике (`Installer\InstallEngine.cs`), а также документация (`README.md`, `CONTRIBUTING.md`, `.github\SECURITY.md`) переведены на `MirrlyDev/zapret-mirrly-gui` и портал `https://mirrlydev.github.io/Mirrly-TG-Proxy-Web/`.
+* **Раздел «Поддержка и проекты» (`Pages\SupportPage.xaml`, `Pages\SupportPage.xaml.cs`, `Services\AssetsExtractor.cs`, `ZapretMirrlyGUI.csproj`)**:
+  * Добавлены встроенные иконки приложений экосистемы Mirrly (`app_proxy.png`, `app_mirrlygram.png`, `app_tgproxy.png`, `app_mirrly.png`, `app_bench.png`, `app_engine.png`).
+  * Добавлен блок криптокошельков USDT с копированием адреса в буфер обмена и голосовым подтверждением через `AccessibilityService.Announce`.
+* **Локализация (`Services\LocalizationService.cs`)**:
+  * Добавлены RU/EN переводы для новых элементов страницы поддержки и обновлена версия до `v2.1.4`.
+
+---
+
 ## [v2.1.3] — 2026-12-18
 ### Надёжное сохранение списков, миграция при обновлении и виртуализация больших списков
 
@@ -70,7 +83,7 @@
 
 * **Страница «О проекте и поддержка» (`SupportPage.xaml`) и локализация (`RU / EN`)**:
   * Полностью удалена карточка и упоминания прекращённого проекта `Mirrly Companion`.
-  * Добавлены актуальные проекты экосистемы со сверенными ссылками: **`Mirrly TG Proxy`**, **`MirrlyGram`**, **`MirrlyBench`**, **`Mirrly`** и портал **`MirrlyDev`** (`https://joycecurcirt539-dot.github.io/Mirrly-TG-Proxy-Web/`), а также ссылки автора (`Telegram` и `GitHub`).
+  * Добавлены актуальные проекты экосистемы со сверенными ссылками: **`Mirrly TG Proxy`**, **`MirrlyGram`**, **`MirrlyBench`**, **`Mirrly`** и портал **`MirrlyDev`** (`https://mirrlydev.github.io/Mirrly-TG-Proxy-Web/`), а также ссылки автора (`Telegram` и `GitHub`).
 * **Документация и системные требования**:
   * В `README.md` добавлен подробный раздел «Системные требования и совместимость» (Windows 10 версии 1809 / сборка 17763+ `x64` и Windows 11 `x64`, ограничения для Windows 7/8/8.1 и 32-bit систем) и синхронизированы ссылки экосистемы.
   * Версия приложения обновлена до `v2.0.2`.

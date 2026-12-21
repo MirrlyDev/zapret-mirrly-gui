@@ -13,19 +13,19 @@
 [![WinUI 3](https://img.shields.io/badge/UI-WinUI_3_(Fluent)-1E293B?logo=windows&logoColor=005A9E)](https://learn.microsoft.com/windows/apps/winui/winui3/)
 [![WinDivert](https://img.shields.io/badge/Kernel-WinDivert64-1E293B?logo=cplusplus&logoColor=00599C)](https://reqcrypt.org/windivert.html)
 [![Zapret Engine](https://img.shields.io/badge/zapret2-Flowseal_v2.0.0-1E293B?logo=github&logoColor=F5A623)](https://github.com/Flowseal/zapret-discord-youtube)
-[![mirrlyengine](https://img.shields.io/badge/Proxy-Mirrlyengine_V6_(Rust)-1E293B?logo=rust&logoColor=DEA584)](https://github.com/joycecurcirt539-dot/mirrlyengine)
+[![mirrlyengine](https://img.shields.io/badge/Proxy-Mirrlyengine_V6_(Rust)-1E293B?logo=rust&logoColor=DEA584)](https://github.com/MirrlyDev/mirrlyengine)
 <br/>
-[![Version](https://img.shields.io/badge/Релиз-v2.1.3-1E293B?logo=github&logoColor=00E676)](https://github.com/joycecurcirt539-dot/zapret-mirrly-gui/releases)
+[![Version](https://img.shields.io/badge/Релиз-v2.1.4-1E293B?logo=github&logoColor=00E676)](https://github.com/MirrlyDev/zapret-mirrly-gui/releases)
 [![Language](https://img.shields.io/badge/Язык-RU_%7C_EN-1E293B?logo=translate&logoColor=26A5E4)](Services/LocalizationService.cs)
 [![Genesis](https://img.shields.io/badge/Генезис-20.07.2026-1E293B?logo=git&logoColor=00E676)](CHANGELOG.md)
-[![Downloads](https://img.shields.io/github/downloads/joycecurcirt539-dot/zapret-mirrly-gui/total?color=1E293B&logo=github&logoColor=0088CC)](https://github.com/joycecurcirt539-dot/zapret-mirrly-gui/releases)
-[![Stars](https://img.shields.io/github/stars/joycecurcirt539-dot/zapret-mirrly-gui?color=1E293B&logo=github&logoColor=F5A623)](https://github.com/joycecurcirt539-dot/zapret-mirrly-gui/stargazers)
-[![Closed Issues](https://img.shields.io/github/issues-closed/joycecurcirt539-dot/zapret-mirrly-gui?color=1E293B&logo=github&logoColor=28A745)](https://github.com/joycecurcirt539-dot/zapret-mirrly-gui/issues?q=is%3Aissue+is%3Aclosed)
-[![Issues](https://img.shields.io/github/issues/joycecurcirt539-dot/zapret-mirrly-gui?color=1E293B&logo=github&logoColor=E53935)](https://github.com/joycecurcirt539-dot/zapret-mirrly-gui/issues)
+[![Downloads](https://img.shields.io/github/downloads/MirrlyDev/zapret-mirrly-gui/total?color=1E293B&logo=github&logoColor=0088CC)](https://github.com/MirrlyDev/zapret-mirrly-gui/releases)
+[![Stars](https://img.shields.io/github/stars/MirrlyDev/zapret-mirrly-gui?color=1E293B&logo=github&logoColor=F5A623)](https://github.com/MirrlyDev/zapret-mirrly-gui/stargazers)
+[![Closed Issues](https://img.shields.io/github/issues-closed/MirrlyDev/zapret-mirrly-gui?color=1E293B&logo=github&logoColor=28A745)](https://github.com/MirrlyDev/zapret-mirrly-gui/issues?q=is%3Aissue+is%3Aclosed)
+[![Issues](https://img.shields.io/github/issues/MirrlyDev/zapret-mirrly-gui?color=1E293B&logo=github&logoColor=E53935)](https://github.com/MirrlyDev/zapret-mirrly-gui/issues)
 <br/>
 [![Telegram](https://img.shields.io/badge/Telegram-@WhyOKyHb-1E293B?logo=telegram&logoColor=26A5E4)](https://t.me/WhyOKyHb)
 [![Privacy](https://img.shields.io/badge/Приватность-No_Logs-1E293B)](#16-безопасность-приватность-и-проверка-целостности)
-[![Single EXE](https://img.shields.io/badge/Формат-Single_File_EXE-1E293B?logo=windows&logoColor=0078D6)](https://github.com/joycecurcirt539-dot/zapret-mirrly-gui/releases/latest)
+[![Single EXE](https://img.shields.io/badge/Формат-Single_File_EXE-1E293B?logo=windows&logoColor=0078D6)](https://github.com/MirrlyDev/zapret-mirrly-gui/releases/latest)
 [![Attestation](https://img.shields.io/badge/Сборка-Reproducible_%26_Provenance-1E293B?logo=githubactions&logoColor=2088FF)](.github/workflows/release.yml)
 [![Changelog](https://img.shields.io/badge/CHANGELOG-1E293B)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/MIT-1E293B)](LICENSE)
@@ -35,9 +35,9 @@
 <br/>
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/joycecurcirt539-dot/zapret-mirrly-gui/blob/output/github-contribution-grid-snake-dark.svg?raw=true">
-  <source media="(prefers-color-scheme: light)" srcset="https://github.com/joycecurcirt539-dot/zapret-mirrly-gui/blob/output/github-contribution-grid-snake.svg?raw=true">
-  <img alt="github contribution grid snake animation" src="https://github.com/joycecurcirt539-dot/zapret-mirrly-gui/blob/output/github-contribution-grid-snake.svg?raw=true">
+  <source media="(prefers-color-scheme: dark)" srcset="https://github.com/MirrlyDev/zapret-mirrly-gui/blob/output/github-contribution-grid-snake-dark.svg?raw=true">
+  <source media="(prefers-color-scheme: light)" srcset="https://github.com/MirrlyDev/zapret-mirrly-gui/blob/output/github-contribution-grid-snake.svg?raw=true">
+  <img alt="github contribution grid snake animation" src="https://github.com/MirrlyDev/zapret-mirrly-gui/blob/output/github-contribution-grid-snake.svg?raw=true">
 </picture>
 
 ---
@@ -124,7 +124,7 @@ Zapret Mirrly GUI распространяется бесплатно и с от
 > ### Неподдерживаемые системы и архитектуры
 > * **Windows 7, Windows 8 и Windows 8.1 не поддерживаются** — приложение немедленно завершится ошибкой при запуске. Это ограничение базового стека: **WinUI 3 (`Windows App SDK 1.8`)** требует системные WinRT/Composition API не ниже **Windows 10 1809 (`17763`)**, а **`.NET 10`**, современный тулчейн **Rust (`mirrlyengine`)** и **`Cygwin 3.5+`** в составе `winws2.exe` полностью прекратили поддержку Windows 7/8/8.1.
 > * **32-разрядная Windows (`x86`) и нативный Windows `ARM64` не поддерживаются** — сборка нацелена только на `win-x64` и комплектуется 64-битным драйвером `WinDivert64.sys`.
-> * **Linux, macOS и Android** не поддерживаются данным десктоп-клиентом (статусы обсуждений по Android и Linux отслеживаются в [#1](https://github.com/joycecurcirt539-dot/zapret-mirrly-gui/issues/1) и [#11](https://github.com/joycecurcirt539-dot/zapret-mirrly-gui/issues/11)). Для Android используйте нативные проекты экосистемы: **[Mirrly TG Proxy](https://github.com/joycecurcirt539-dot/Mirrly-TG-Proxy)** и **[MirrlyGram](https://github.com/joycecurcirt539-dot/MirrlyGram)**.
+> * **Linux, macOS и Android** не поддерживаются данным десктоп-клиентом (статусы обсуждений по Android и Linux отслеживаются в [#1](https://github.com/MirrlyDev/zapret-mirrly-gui/issues/1) и [#11](https://github.com/MirrlyDev/zapret-mirrly-gui/issues/11)). Для Android используйте нативные проекты экосистемы: **[Mirrly TG Proxy](https://github.com/MirrlyDev/Mirrly-TG-Proxy)** и **[MirrlyGram](https://github.com/MirrlyDev/MirrlyGram)**.
 
 ---
 
@@ -301,7 +301,7 @@ flowchart TD
 ## 8. Быстрый старт и установка
 
 1. Убедитесь, что используется **Windows 10 версии 1809+ (x64)** или **Windows 11 (x64)**.
-2. Скачайте со страницы **[Релизов GitHub](https://github.com/joycecurcirt539-dot/zapret-mirrly-gui/releases/latest)**:
+2. Скачайте со страницы **[Релизов GitHub](https://github.com/MirrlyDev/zapret-mirrly-gui/releases/latest)**:
    * **Рекомендуется:** **`ZapretMirrlyGUI-Setup.exe`** — фирменный установщик, который проверяет совместимость ОС и `BFE`, при необходимости устанавливает подписанный **Microsoft Visual C++ 2015–2022 Redistributable (x64)**, разворачивает приложение в распакованном виде в `C:\Program Files\Zapret Mirrly GUI`, создаёт ярлыки и добавляет деинсталлятор в «Приложения и возможности».
    * **Альтернатива:** **`ZapretMirrlyGUI-Portable.exe`** — одиночный переносимый EXE без установки (поместите в каталог без кириллицы и вне OneDrive).
 3. При первом запуске подтвердите запрос UAC (права Администратора необходимы для драйвера `WinDivert64.sys`).
@@ -361,13 +361,13 @@ flowchart TD
 
 | Проект | Платформа | Назначение и ключевой стек | Репозиторий |
 | :--- | :--- | :--- | :--- |
-| **`mirrlyengine`** | Windows, Linux, macOS, Android, iOS | Каноническое прокси-ядро на Rust (`Tokio`, `rustls`, `h2`, `AutoPilot`, 101 `C-FFI` / 65 `JNI`) | [mirrlyengine](https://github.com/joycecurcirt539-dot/mirrlyengine) |
-| **`Zapret Mirrly GUI`** | Windows 10 (1809+) / 11 `x64` | Десктоп-оболочка `WinUI 3` для `Flowseal zapret2` и встроенного прокси `mirrlyengine.dll` | [zapret-mirrly-gui](https://github.com/joycecurcirt539-dot/zapret-mirrly-gui) |
-| **`Mirrly TG Proxy`** | Android 8.0+ | Локальный шлюз для Telegram без root и без системного VPN (`Kotlin`, `Compose`, `libmirrlyengine.so`) | [Mirrly-TG-Proxy](https://github.com/joycecurcirt539-dot/Mirrly-TG-Proxy) |
-| **`MirrlyGram`** | Android 6.0+ | Открытый форк Telegram (`13.2.2`) со встроенным `libmirrlyengine.so`, заметками и Яндекс Картами | [MirrlyGram](https://github.com/joycecurcirt539-dot/MirrlyGram) |
-| **`MirrlyBench`** | Windows, Linux, Android | Изолированный кроссплатформенный стенд тестирования, профилирования и сравнения `mirrlyengine` | [MirrlyBench](https://github.com/joycecurcirt539-dot/MirrlyBench) |
-| **`Mirrly`** | Windows 10 / 11 `x64` | Портативная `WinUI`-оболочка для `scrcpy` и `adb` (USB / Wi-Fi QR pairing) | [Mirrly](https://github.com/joycecurcirt539-dot/Mirrly) |
-| **`MirrlyDev (Сайт)`** | Web | Единый официальный сайт проектов, релизов и документации экосистемы MirrlyDev | [Сайт](https://joycecurcirt539-dot.github.io/Mirrly-TG-Proxy-Web/) / [GitHub](https://github.com/joycecurcirt539-dot/Mirrly-TG-Proxy-Web) |
+| **`mirrlyengine`** | Windows, Linux, macOS, Android, iOS | Каноническое прокси-ядро на Rust (`Tokio`, `rustls`, `h2`, `AutoPilot`, 101 `C-FFI` / 65 `JNI`) | [mirrlyengine](https://github.com/MirrlyDev/mirrlyengine) |
+| **`Zapret Mirrly GUI`** | Windows 10 (1809+) / 11 `x64` | Десктоп-оболочка `WinUI 3` для `Flowseal zapret2` и встроенного прокси `mirrlyengine.dll` | [zapret-mirrly-gui](https://github.com/MirrlyDev/zapret-mirrly-gui) |
+| **`Mirrly TG Proxy`** | Android 8.0+ | Локальный шлюз для Telegram без root и без системного VPN (`Kotlin`, `Compose`, `libmirrlyengine.so`) | [Mirrly-TG-Proxy](https://github.com/MirrlyDev/Mirrly-TG-Proxy) |
+| **`MirrlyGram`** | Android 6.0+ | Открытый форк Telegram (`13.2.2`) со встроенным `libmirrlyengine.so`, заметками и Яндекс Картами | [MirrlyGram](https://github.com/MirrlyDev/MirrlyGram) |
+| **`MirrlyBench`** | Windows, Linux, Android | Изолированный кроссплатформенный стенд тестирования, профилирования и сравнения `mirrlyengine` | [MirrlyBench](https://github.com/MirrlyDev/MirrlyBench) |
+| **`Mirrly`** | Windows 10 / 11 `x64` | Портативная `WinUI`-оболочка для `scrcpy` и `adb` (USB / Wi-Fi QR pairing) | [Mirrly](https://github.com/MirrlyDev/Mirrly) |
+| **`MirrlyDev (Сайт)`** | Web | Единый официальный сайт проектов, релизов и документации экосистемы MirrlyDev | [Сайт](https://mirrlydev.github.io/Mirrly-TG-Proxy-Web/) / [GitHub](https://github.com/MirrlyDev/Mirrly-TG-Proxy-Web) |
 
 ---
 
@@ -405,7 +405,7 @@ ZapretMirrlyGUI/
 
 ```powershell
 # 1. Клонирование точного релизного тега
-git clone --branch v2.1.0 --depth 1 https://github.com/joycecurcirt539-dot/zapret-mirrly-gui.git
+git clone --branch v2.1.0 --depth 1 https://github.com/MirrlyDev/zapret-mirrly-gui.git
 cd zapret-mirrly-gui
 $sha = (git rev-parse HEAD).Trim()
 
@@ -452,15 +452,15 @@ dotnet publish ZapretMirrlyGUI.csproj `
 
 <div align="center">
 
-[![Activity Graph](https://github-readme-activity-graph.vercel.app/graph?username=joycecurcirt539-dot&repo=zapret-mirrly-gui&theme=tokyo-night&hide_border=true)](https://github.com/joycecurcirt539-dot/zapret-mirrly-gui)
+[![Activity Graph](https://github-readme-activity-graph.vercel.app/graph?username=MirrlyDev&repo=zapret-mirrly-gui&theme=tokyo-night&hide_border=true)](https://github.com/MirrlyDev/zapret-mirrly-gui)
 
 <br/><br/>
 
-<a href="https://www.star-history.com/?repos=joycecurcirt539-dot%2Fzapret-mirrly-gui&type=date&legend=top-left">
+<a href="https://www.star-history.com/?repos=MirrlyDev%2Fzapret-mirrly-gui&type=date&legend=top-left">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=joycecurcirt539-dot/zapret-mirrly-gui&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=joycecurcirt539-dot/zapret-mirrly-gui&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=joycecurcirt539-dot/zapret-mirrly-gui&type=date&legend=top-left" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=MirrlyDev/zapret-mirrly-gui&type=date&theme=dark&legend=top-left" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/chart?repos=MirrlyDev/zapret-mirrly-gui&type=date&legend=top-left" />
+   <img alt="Star History Chart" src="https://api.star-history.com/chart?repos=MirrlyDev/zapret-mirrly-gui&type=date&legend=top-left" />
  </picture>
 </a>
 
@@ -487,7 +487,7 @@ dotnet publish ZapretMirrlyGUI.csproj `
 * **Локальная обработка и отсутствие трекинга:** приложение не содержит аналитики, рекламы и не пропускает ваш общий трафик через сторонние VPN-серверы; определение провайдера в `IspService` использует только HTTPS без авто-редиректов.
 * **Строгая валидация TLS:** и в HTTPS-диагностике (`NetworkLatencyService`), и внутри `mirrlyengine.dll` (`rustls` + `webpki-roots`) отключены любые обходы проверки сертификатов.
 * **Защищённый запуск службы (`ServiceStagingManager`):** бинарники `winws2.exe`, `WinDivert64.sys` и конфигурации разворачиваются в `%ProgramData%\ZapretMirrlyGUI\service\` с контролем reparse point, строгими `NTFS ACL` и проверкой `SHA-256` перед запуском службы от `LocalSystem`.
-* **Криптографическая проверка релиза:** к каждому релизу прилагаются файл контрольных сумм `SHA256SUMS.txt` и аттестация GitHub Build Provenance (`actions/attest-build-provenance`). Статус добавления доверенной CA Authenticode-подписи отслеживается в [#5](https://github.com/joycecurcirt539-dot/zapret-mirrly-gui/issues/5).
+* **Криптографическая проверка релиза:** к каждому релизу прилагаются файл контрольных сумм `SHA256SUMS.txt` и аттестация GitHub Build Provenance (`actions/attest-build-provenance`). Статус добавления доверенной CA Authenticode-подписи отслеживается в [#5](https://github.com/MirrlyDev/zapret-mirrly-gui/issues/5).
 
 ### Проверка файла после скачивания (`PowerShell`)
 
@@ -496,7 +496,7 @@ dotnet publish ZapretMirrlyGUI.csproj `
 (Get-FileHash -Algorithm SHA256 ".\ZapretMirrlyGUI.exe").Hash.ToLowerInvariant()
 
 # 2. Криптографическая проверка аттестации сборки через GitHub CLI
-gh attestation verify ".\ZapretMirrlyGUI.exe" -R joycecurcirt539-dot/zapret-mirrly-gui
+gh attestation verify ".\ZapretMirrlyGUI.exe" -R MirrlyDev/zapret-mirrly-gui
 ```
 
 ---
