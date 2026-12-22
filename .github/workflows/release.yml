@@ -208,12 +208,12 @@ jobs:
           Write-Output "Verified bit-for-bit reproducible SHA-256 for BOTH Setup ($hsA) and Portable ($hpA)"
           New-Item -ItemType Directory -Force -Path 'release' | Out-Null
           Copy-Item $setupA 'release\ZapretMirrlyGUI-Setup.exe' -Force
-          Copy-Item $portA 'release\ZapretMirrlyGUI-Portable.exe' -Force
+          Copy-Item $portA 'release\ZapretMirrlyGUI.exe' -Force
 
       - name: Verify embedded commit SHA, manifest, and generate SHA256SUMS
         run: |
           $setupExe = Join-Path $PWD 'release\ZapretMirrlyGUI-Setup.exe'
-          $portExe = Join-Path $PWD 'release\ZapretMirrlyGUI-Portable.exe'
+          $portExe = Join-Path $PWD 'release\ZapretMirrlyGUI.exe'
 
           foreach ($f in @($setupExe, $portExe)) {
             if (-not (Test-Path $f)) {
@@ -237,7 +237,7 @@ jobs:
           $hp = (Get-FileHash -Algorithm SHA256 $portExe).Hash.ToLowerInvariant()
           @(
             "$hs  ZapretMirrlyGUI-Setup.exe",
-            "$hp  ZapretMirrlyGUI-Portable.exe"
+            "$hp  ZapretMirrlyGUI.exe"
           ) | Set-Content -Path 'release\SHA256SUMS.txt' -Encoding ascii
           Get-Content 'release\SHA256SUMS.txt'
 
@@ -246,7 +246,7 @@ jobs:
         with:
           subject-path: |
             release/ZapretMirrlyGUI-Setup.exe
-            release/ZapretMirrlyGUI-Portable.exe
+            release/ZapretMirrlyGUI.exe
 
       - name: Upload release artifacts to GitHub Release
         env:
@@ -255,7 +255,7 @@ jobs:
           $tag = "${{ github.ref_name }}"
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag release/ZapretMirrlyGUI-Setup.exe release/ZapretMirrlyGUI-Portable.exe release/SHA256SUMS.txt --clobber
+            gh release upload $tag release/ZapretMirrlyGUI-Setup.exe release/ZapretMirrlyGUI.exe release/SHA256SUMS.txt --clobber
           } else {
-            gh release create $tag release/ZapretMirrlyGUI-Setup.exe release/ZapretMirrlyGUI-Portable.exe release/SHA256SUMS.txt --title "Zapret Mirrly GUI $tag" --generate-notes
+            gh release create $tag release/ZapretMirrlyGUI-Setup.exe release/ZapretMirrlyGUI.exe release/SHA256SUMS.txt --title "Zapret Mirrly GUI $tag" --generate-notes
           }
