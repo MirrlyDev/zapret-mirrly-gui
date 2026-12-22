@@ -75,5 +75,19 @@
         <Border x:Name="ConnectingPanel" Padding="0" Background="Transparent" BorderThickness="0" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
             <ProgressRing x:Name="ConnectingRing" IsActive="True" Width="20" Height="20" Foreground="{ThemeResource BrandAccentBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
         </Border>
+
+        <!-- Shutdown Status Panel -->
+        <Border x:Name="ShutdownPanel" Padding="14,10" Background="Transparent" BorderThickness="0" HorizontalAlignment="Stretch" VerticalAlignment="Center" Visibility="Collapsed" AutomationProperties.Name="Завершение работы Zapret Mirrly GUI">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                <Grid Grid.Column="0" Width="20" Height="20" VerticalAlignment="Center">
+                    <ProgressRing x:Name="ShutdownRing" IsActive="False" Width="18" Height="18" Foreground="{ThemeResource BrandAccentBrush}" />
+                    <FontIcon x:Name="ShutdownCompleteIcon" Glyph="&#xE73E;" FontSize="15" Foreground="{ThemeResource StatusSuccessBrush}" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                </Grid>
+                <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                    <TextBlock x:Name="ShutdownTitleText" Text="Завершение работы..." FontSize="12" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                    <TextBlock x:Name="ShutdownDetailText" Text="" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" MaxWidth="260" />
+                </StackPanel>
+            </Grid>
+        </Border>
     </Grid>
 </Window>

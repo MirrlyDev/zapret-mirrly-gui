@@ -21,6 +21,17 @@ public sealed partial class MainWindow : Window
     private string _lastChangelogMarkdown = "";
     private PendingListsMigrationInfo? _pendingMigrationInfo;
     private bool _isApplyingMigration = false;
+    private GuiUpdateResult? _deferredUpdateResult;
+    private System.Collections.Generic.List<StartupConflictItem> _pendingStartupConflicts = new();
+    private System.Collections.ObjectModel.ObservableCollection<StartupConflictDisplayItem> _conflictDisplayItems = new();
+    private bool _isResolvingConflicts = false;
+    private bool _isConflictsPartialFailureMode = false;
+    private bool _isUpdatingConflictButtons = false;
+    private bool _conflictsCheckDone = false;
+    private bool _migrationCheckDone = false;
+    private bool _startupFlowStarted = false;
+    private bool _isExiting = false;
+    private bool _isHotKeyActionRunning = false;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT
@@ -132,24 +143,35 @@ public sealed partial class MainWindow : Window
         HideListsMigrationStoryboard.Completed += (s, e) =>
         {
             ListsMigrationOverlay.Visibility = Visibility.Collapsed;
-            RootNavigationView.IsEnabled = true;
+            UpdateRootNavEnabled();
+            ShowNextPendingStartupOverlay();
         };
 
-        DispatcherQueue.TryEnqueue(async () =>
+        HideStartupConflictsStoryboard.Completed += (s, e) =>
         {
-            var pendingMigration = AssetsExtractor.GetPendingListsMigration();
-            if (pendingMigration != null)
-            {
-                ShowListsMigrationModal(pendingMigration);
-            }
+            StartupConflictsOverlay.Visibility = Visibility.Collapsed;
+            UpdateRootNavEnabled();
+            ShowNextPendingStartupOverlay();
+        };
 
-            await CheckForGUIUpdatesOnStartupAsync();
-            if (SettingsManager.Instance.AutoUpdateDatabase && pendingMigration == null)
+        HideAdminRequiredStoryboard.Completed += (s, e) =>
+        {
+            AdminRequiredOverlay.Visibility = Visibility.Collapsed;
+            UpdateRootNavEnabled();
+            StartPostAdminStartupFlow();
+        };
+
+        StartupConflictsItemsControl.ItemsSource = _conflictDisplayItems;
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!Program.IsAdministrator())
             {
-                await Task.Run(async () =>
-                {
-                    try { await ZapretService.UpdateIpsetListAsync(); } catch { }
-                });
+                ShowAdminRequiredModal();
+            }
+            else
+            {
+                StartPostAdminStartupFlow();
             }
         });
 
@@ -197,6 +219,9 @@ public sealed partial class MainWindow : Window
 
         if (uMsg == TRAY_CALLBACK_MSG)
         {
+            if (_isExiting)
+                return IntPtr.Zero;
+
             int subMsg = lParam.ToInt32();
             if (subMsg == WM_LBUTTONUP || subMsg == WM_LBUTTONDBLCLK)
             {
@@ -215,7 +240,8 @@ public sealed partial class MainWindow : Window
             int commandId = wParam.ToInt32();
             if (commandId == 1001)
             {
-                RestoreWindow();
+                if (!_isExiting)
+                    RestoreWindow();
                 return IntPtr.Zero;
             }
             if (commandId == 1002)
@@ -228,43 +254,76 @@ public sealed partial class MainWindow : Window
         return DefSubclassProc(hWnd, uMsg, wParam, lParam);
     }
 
-    private void ToggleDpiFromHotKey()
+    private async void ToggleDpiFromHotKey()
     {
-        if (ZapretService.IsRunning)
-            ZapretService.StopBypass();
-        else
-            ZapretService.StartBypass(SettingsManager.Instance.LastSelectedPreset, PresetManager.GetGameFilterConfig().Mode);
+        if (_isExiting || _isHotKeyActionRunning) return;
+        _isHotKeyActionRunning = true;
+        try
+        {
+            await Task.Run(() =>
+            {
+                if (ZapretService.IsRunning)
+                    ZapretService.StopBypass();
+                else
+                    ZapretService.StartBypass(SettingsManager.Instance.LastSelectedPreset, PresetManager.GetGameFilterConfig().Mode);
+            });
 
-        string label = string.IsNullOrEmpty(HotKeyService.ActiveDpiLabel) ? "HotKey" : $"HotKey: {HotKeyService.ActiveDpiLabel}";
-        OverlayNotificationWindow.ShowToast(ZapretService.IsRunning, TgWsProxyService.IsRunning, label);
+            if (_isExiting) return;
+            string label = string.IsNullOrEmpty(HotKeyService.ActiveDpiLabel) ? "HotKey" : $"HotKey: {HotKeyService.ActiveDpiLabel}";
+            OverlayNotificationWindow.ShowToast(ZapretService.IsRunning, TgWsProxyService.IsRunning, label);
+        }
+        finally
+        {
+            _isHotKeyActionRunning = false;
+        }
     }
 
     private async void ToggleTgFromHotKey()
     {
-        if (TgWsProxyService.IsRunning)
-            await TgWsProxyService.StopProxyAsync();
-        else
-            await TgWsProxyService.StartProxyAsync();
+        if (_isExiting || _isHotKeyActionRunning) return;
+        _isHotKeyActionRunning = true;
+        try
+        {
+            if (TgWsProxyService.IsRunning)
+                await TgWsProxyService.StopProxyAsync();
+            else
+                await TgWsProxyService.StartProxyAsync();
 
-        string label = string.IsNullOrEmpty(HotKeyService.ActiveTgLabel) ? "HotKey" : $"HotKey: {HotKeyService.ActiveTgLabel}";
-        OverlayNotificationWindow.ShowToast(ZapretService.IsRunning, TgWsProxyService.IsRunning, label);
+            if (_isExiting) return;
+            string label = string.IsNullOrEmpty(HotKeyService.ActiveTgLabel) ? "HotKey" : $"HotKey: {HotKeyService.ActiveTgLabel}";
+            OverlayNotificationWindow.ShowToast(ZapretService.IsRunning, TgWsProxyService.IsRunning, label);
+        }
+        finally
+        {
+            _isHotKeyActionRunning = false;
+        }
     }
 
     private async void ToggleAllFromHotKey()
     {
-        if (ZapretService.IsRunning || TgWsProxyService.IsRunning)
+        if (_isExiting || _isHotKeyActionRunning) return;
+        _isHotKeyActionRunning = true;
+        try
         {
-            ZapretService.StopBypass();
-            await TgWsProxyService.StopProxyAsync();
-        }
-        else
-        {
-            ZapretService.StartBypass(SettingsManager.Instance.LastSelectedPreset, PresetManager.GetGameFilterConfig().Mode);
-            await TgWsProxyService.StartProxyAsync();
-        }
+            if (ZapretService.IsRunning || TgWsProxyService.IsRunning)
+            {
+                await Task.Run(() => ZapretService.StopBypass());
+                await TgWsProxyService.StopProxyAsync();
+            }
+            else
+            {
+                await Task.Run(() => ZapretService.StartBypass(SettingsManager.Instance.LastSelectedPreset, PresetManager.GetGameFilterConfig().Mode));
+                await TgWsProxyService.StartProxyAsync();
+            }
 
-        string label = string.IsNullOrEmpty(HotKeyService.ActiveAllLabel) ? "HotKey" : $"HotKey: {HotKeyService.ActiveAllLabel}";
-        OverlayNotificationWindow.ShowToast(ZapretService.IsRunning, TgWsProxyService.IsRunning, label);
+            if (_isExiting) return;
+            string label = string.IsNullOrEmpty(HotKeyService.ActiveAllLabel) ? "HotKey" : $"HotKey: {HotKeyService.ActiveAllLabel}";
+            OverlayNotificationWindow.ShowToast(ZapretService.IsRunning, TgWsProxyService.IsRunning, label);
+        }
+        finally
+        {
+            _isHotKeyActionRunning = false;
+        }
     }
 
     private void RootNavigationView_ItemInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
@@ -400,7 +459,6 @@ public sealed partial class MainWindow : Window
     private IntPtr _trayIconHandle = IntPtr.Zero;
     private string _activeTrayIconFile = "";
     private uint _taskbarCreatedMsg;
-    private bool _forceClose = false;
     private TrayWindow? _trayWindow;
 
     private static bool IsWindowsTaskbarLight()
@@ -513,18 +571,9 @@ public sealed partial class MainWindow : Window
 
     private void AppWindow_Closing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
     {
-        if (_forceClose)
+        if (_isExiting)
         {
-            RemoveTrayIcon();
-            HotKeyService.UnregisterGlobalHotKeys();
-            NetworkMonitorService.StopMonitoring();
-            if (ZapretService.IsRunning) ZapretService.StopBypass();
-            if (TgWsProxyService.IsRunning) TgWsProxyService.StopProxy();
-            if (_trayWindow != null)
-            {
-                try { _trayWindow.Close(); } catch { }
-            }
-            Environment.Exit(0);
+            args.Cancel = true;
             return;
         }
 
@@ -535,14 +584,16 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        _forceClose = true;
-        Close();
+        args.Cancel = true;
+        _ = ShutdownAndExitAsync(stopBypassAndDrivers: true);
     }
 
     public void ShowTrayWindow(bool isMenuMode)
     {
+        if (_isExiting) return;
         DispatcherQueue.TryEnqueue(() =>
         {
+            if (_isExiting) return;
             if (_trayWindow == null)
             {
                 _trayWindow = new TrayWindow(this);
@@ -565,6 +616,12 @@ public sealed partial class MainWindow : Window
         LocalizationService.ApplyToTree(ListsMigrationOverlay);
         if (ListsMigrationOverlay.Visibility == Visibility.Visible && _pendingMigrationInfo != null)
             PopulateListsMigrationTexts(_pendingMigrationInfo);
+
+        if (AdminRequiredOverlay.Visibility == Visibility.Visible)
+            PopulateAdminRequiredTexts();
+
+        if (StartupConflictsOverlay.Visibility == Visibility.Visible)
+            PopulateStartupConflictsTexts();
 
         if (AppUpdateService.LastCheckResult != null)
         {
@@ -592,15 +649,155 @@ public sealed partial class MainWindow : Window
 
     public void ExitAppPublic()
     {
-        HotKeyService.UnregisterGlobalHotKeys();
-        RemoveTrayIcon();
-        if (ZapretService.IsRunning) ZapretService.StopBypass();
-        if (TgWsProxyService.IsRunning) TgWsProxyService.StopProxy();
-        if (_trayWindow != null)
+        _ = ShutdownAndExitAsync(stopBypassAndDrivers: true);
+    }
+
+    private void UpdateShutdownUi(string title, string detail, bool isComplete)
+    {
+        bool showInMainWindow = false;
+        try { showInMainWindow = AppWindow.IsVisible; } catch { }
+
+        if (showInMainWindow)
         {
-            try { _trayWindow.Close(); } catch { }
+            ShutdownOverlay.Visibility = Visibility.Visible;
+            UpdateRootNavEnabled();
+            ShutdownTitleText.Text = title;
+            ShutdownDetailText.Text = detail;
+            ShutdownDetailText.Visibility = string.IsNullOrWhiteSpace(detail) ? Visibility.Collapsed : Visibility.Visible;
+
+            if (isComplete)
+            {
+                ShutdownProgressRing.IsActive = false;
+                ShutdownProgressRing.Visibility = Visibility.Collapsed;
+                ShutdownCompleteIcon.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                ShutdownCompleteIcon.Visibility = Visibility.Collapsed;
+                ShutdownProgressRing.Visibility = Visibility.Visible;
+                ShutdownProgressRing.IsActive = true;
+            }
         }
-        Environment.Exit(0);
+        else
+        {
+            OverlayNotificationWindow.ShowShutdownToast(title, detail, isComplete);
+        }
+    }
+
+    public async Task ShutdownAndExitAsync(bool stopBypassAndDrivers = true)
+    {
+        if (_isExiting) return;
+        _isExiting = true;
+
+        try
+        {
+            _trayWindow?.PrepareForShutdown();
+
+            string title = LocalizationService.T("Завершение работы...", "Shutting down...");
+            bool hasZapretToStop = stopBypassAndDrivers && (
+                ZapretService.IsRunning ||
+                ZapretService.IsAnyZapretProcessRunning() ||
+                ZapretService.IsAnyWinDivertActive());
+            bool hasProxyToStop = TgWsProxyService.IsRunning;
+
+            if (hasZapretToStop)
+            {
+                UpdateShutdownUi(
+                    title,
+                    LocalizationService.T(
+                        "Остановка процесса winws2.exe и драйвера WinDivert...",
+                        "Stopping winws2.exe and WinDivert driver..."),
+                    isComplete: false);
+            }
+            else if (hasProxyToStop)
+            {
+                UpdateShutdownUi(
+                    title,
+                    LocalizationService.T(
+                        "Остановка служб Zapret Mirrly GUI...",
+                        "Stopping Zapret Mirrly GUI services..."),
+                    isComplete: false);
+            }
+
+            if (stopBypassAndDrivers)
+                ZapretService.BeginShutdown();
+
+            HotKeyService.UnregisterGlobalHotKeys();
+            NetworkMonitorService.StopMonitoring();
+
+            bool showedZapretDone = false;
+            if (stopBypassAndDrivers)
+            {
+                var stopResult = await Task.Run(() => ZapretService.StopBypass(
+                    unloadWinDivert: true,
+                    onProgress: msg => DispatcherQueue.TryEnqueue(() => UpdateShutdownUi(title, msg, isComplete: false))));
+
+                if (stopResult.HadLocalProcess || stopResult.KilledOrphans || stopResult.WinDivertWasActive)
+                {
+                    showedZapretDone = true;
+                    string doneDetail = stopResult.RemainingDriverStatus != null
+                        ? LocalizationService.T(
+                            $"Процесс zapret остановлен, но WinDivert активен ({stopResult.RemainingDriverStatus}).",
+                            $"zapret process stopped, but WinDivert is still active ({stopResult.RemainingDriverStatus}).")
+                        : stopResult.ManagedServiceStillRunning
+                            ? LocalizationService.T(
+                                "Локальные процессы остановлены. Служба Windows zapret остаётся активной.",
+                                "Local processes stopped. Windows zapret service remains running.")
+                            : stopResult.WinDivertWasActive
+                                ? LocalizationService.T(
+                                    "Драйвер WinDivert остановлен. Процесс zapret завершён.",
+                                    "WinDivert driver stopped. zapret process finished.")
+                                : LocalizationService.T(
+                                    "Процесс zapret завершён.",
+                                    "zapret process finished.");
+
+                    UpdateShutdownUi(
+                        LocalizationService.T("Завершение zapret", "zapret shutdown"),
+                        doneDetail,
+                        isComplete: stopResult.RemainingDriverStatus == null);
+                    await Task.Delay(550);
+                }
+            }
+
+            if (TgWsProxyService.IsRunning)
+            {
+                UpdateShutdownUi(
+                    title,
+                    LocalizationService.T(
+                        "Остановка Telegram-прокси (mirrlyengine)...",
+                        "Stopping Telegram proxy (mirrlyengine)..."),
+                    isComplete: false);
+                await Task.Run(() => TgWsProxyService.StopProxy(persistDisabled: false));
+                hasProxyToStop = true;
+            }
+
+            if (showedZapretDone || hasProxyToStop)
+            {
+                UpdateShutdownUi(
+                    LocalizationService.T("Завершение работы", "Shutdown complete"),
+                    LocalizationService.T(
+                        "Все процессы Zapret Mirrly GUI остановлены.",
+                        "All Zapret Mirrly GUI processes stopped."),
+                    isComplete: true);
+                await Task.Delay(350);
+            }
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("MainWindow.ShutdownAndExitAsync", ex);
+        }
+        finally
+        {
+            RemoveTrayIcon();
+            OverlayNotificationWindow.CloseToastWindow();
+            if (_trayWindow != null)
+            {
+                try { _trayWindow.Close(); } catch { }
+                _trayWindow = null;
+            }
+            Program.ReleaseSingleInstanceMutex();
+            Environment.Exit(0);
+        }
     }
 
     // ── GUI Update & Changelog Modal ─────────────────────────────────────────
@@ -623,6 +820,12 @@ public sealed partial class MainWindow : Window
                 var timePassed = DateTime.UtcNow - SettingsManager.Instance.SkippedGuiVersionTime;
                 if (timePassed.TotalDays < 7)
                     return;
+            }
+
+            if (IsAnyBlockingStartupOverlayVisible() || !_migrationCheckDone || !_conflictsCheckDone)
+            {
+                _deferredUpdateResult = result;
+                return;
             }
 
             ShowUpdateModal(result);
@@ -687,26 +890,30 @@ public sealed partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(changelog))
         {
             changelog = LocalizationService.T(
-                @"### Zapret Mirrly GUI v2.1.4
+                @"### Zapret Mirrly GUI v2.1.5
 
-Изменения по сравнению с v2.1.3:
-• **Миграция репозитория и обновлений на `MirrlyDev`**:
-  - Ссылки `AppUpdateService`, `InstallEngine` (`URLInfoAbout`), `README.md`, `CONTRIBUTING.md` и `.github/SECURITY.md` переведены на организацию `MirrlyDev/zapret-mirrly-gui` и портал `https://mirrlydev.github.io/Mirrly-TG-Proxy-Web/`.
-• **Обновление раздела поддержки и экосистемы (`SupportPage.xaml`, `AssetsExtractor.cs`)**:
-  - Добавлены встроенные иконки приложений экосистемы Mirrly (`app_proxy.png`, `app_mirrlygram.png`, `app_tgproxy.png`, `app_mirrly.png`, `app_bench.png`, `app_engine.png`).
-  - Добавлен блок криптокошельков USDT с копированием адреса в буфер обмена и уведомлением для программ экранного доступа.
-• **Локализация (`LocalizationService.cs`)**:
-  - Обновлены строки RU/EN для раздела поддержки и версии `v2.1.4`.",
-                @"### Zapret Mirrly GUI v2.1.4
+Изменения по сравнению с v2.1.4:
+• **Исправление `TCP Timestamps` и паритет с Flowseal v2.0.0**:
+  - `EnableTcpTimestamps()` записывает корректную битовую маску (`(opts & 1) | 2`) и применяет `netsh interface tcp set global timestamps=enabled`; проверка `CheckTcpTimestamps()` переведена на построчный разбор вывода `netsh`.
+  - Убран UTF-8 BOM из флагов `utils/youtube_ws.enabled` и `utils/game_filter.enabled` в `Assets/zapret.zip`, исправлены `--wf-iface`, `--import=h` в `AutoHostlist` и разбор `exit 35` / `schannel` в DPI Checker.
+• **Модальные окна прав администратора и конфликтов при запуске**:
+  - Добавлено окно запроса прав администратора с кнопкой перезапуска (`Mutex` освобождается до `runas`) и окно выбора конфликтующих служб, процессов и зависшего `WinDivert`.
+• **Упорядоченная остановка `WinDivert` при выходе (включая трей)**:
+  - `StopBypass()` и единый `ShutdownAndExitAsync` останавливают `winws2.exe`, выгружают `WinDivert`/`WinDivert14` с ожиданием через SCM, отображают статус завершения в окне или тосте у трея и закрывают `mirrlyengine` без сброса `TgWsProxyEnabled`.
+• **Диагностика подмены DNS (`UDP/53 / NXDOMAIN`) и системный DoH**:
+  - Добавлена проверка `dns_nxdomain_spoof` (`UDP/53`, контрольный `TCP/53`, bootstrap-DoH по HTTP/2 для `Quad9`, `Google`, `Cloudflare`) и кнопки включения (`udpfallback=no`) / сброса системного DoH в Windows 11.",
+                @"### Zapret Mirrly GUI v2.1.5
 
-Changes since v2.1.3:
-• **Repository and updater migration to `MirrlyDev`**:
-  - Updated `AppUpdateService`, `InstallEngine` (`URLInfoAbout`), `README.md`, `CONTRIBUTING.md`, and `.github/SECURITY.md` URLs to `MirrlyDev/zapret-mirrly-gui` and `https://mirrlydev.github.io/Mirrly-TG-Proxy-Web/`.
-• **Support and ecosystem section updates (`SupportPage.xaml`, `AssetsExtractor.cs`)**:
-  - Added bundled ecosystem app icons (`app_proxy.png`, `app_mirrlygram.png`, `app_tgproxy.png`, `app_mirrly.png`, `app_bench.png`, `app_engine.png`).
-  - Added USDT crypto wallet cards with clipboard copy confirmation and screen-reader announcements.
-• **Localization (`LocalizationService.cs`)**:
-  - Updated RU/EN strings for the support page and `v2.1.4`.");
+Changes since v2.1.4:
+• **TCP Timestamps fix and Flowseal v2.0.0 parity**:
+  - `EnableTcpTimestamps()` preserves bit 0 and sets bit 1 (`(opts & 1) | 2`) alongside live `netsh interface tcp set global timestamps=enabled`; diagnostics parse `netsh` per line.
+  - Stripped UTF-8 BOM from `utils/youtube_ws.enabled` and `utils/game_filter.enabled` in `Assets/zapret.zip`, fixed `--wf-iface`, `--import=h` in `AutoHostlist`, and tightened `exit 35` / `schannel` checks in DPI Checker.
+• **Startup elevation and conflict modals**:
+  - Added Administrator Rights Required modal with relaunch (releasing the single-instance mutex before `runas`) and selective Startup Conflicts resolver for rival services, processes, and orphan `WinDivert`.
+• **Ordered `WinDivert` shutdown (including tray exit)**:
+  - `StopBypass()` and `ShutdownAndExitAsync` stop `winws2.exe`, unload `WinDivert`/`WinDivert14` with SCM polling, show completion status in the main window or tray-area toast, and stop `mirrlyengine` without clearing `TgWsProxyEnabled`.
+• **DNS spoofing (`UDP/53 / NXDOMAIN`) probe and Windows 11 DoH**:
+  - Added `dns_nxdomain_spoof` check (`UDP/53`, `TCP/53` control, HTTP/2 bootstrap DoH for `Quad9`, `Google`, `Cloudflare`) and inline controls to enable (`udpfallback=no`) or reset system DoH.");
         }
 
         ShowVersionModal(
@@ -921,7 +1128,594 @@ Changes since v2.1.3:
         {
             ListsMigrationOverlay.Opacity = 0.0;
             ListsMigrationOverlay.Visibility = Visibility.Collapsed;
-            RootNavigationView.IsEnabled = true;
+            UpdateRootNavEnabled();
+            ShowNextPendingStartupOverlay();
+        }
+    }
+
+    // ── Startup Orchestration, Admin Required & Conflict Overlays ────────────
+
+    private bool IsAnyBlockingStartupOverlayVisible()
+    {
+        return AdminRequiredOverlay.Visibility == Visibility.Visible ||
+               ListsMigrationOverlay.Visibility == Visibility.Visible ||
+               StartupConflictsOverlay.Visibility == Visibility.Visible ||
+               ShutdownOverlay.Visibility == Visibility.Visible;
+    }
+
+    private void UpdateRootNavEnabled()
+    {
+        RootNavigationView.IsEnabled = !IsAnyBlockingStartupOverlayVisible();
+    }
+
+    private void StartPostAdminStartupFlow()
+    {
+        if (_startupFlowStarted) return;
+        _startupFlowStarted = true;
+
+        _ = RunPostAdminStartupFlowAsync();
+    }
+
+    private async Task RunPostAdminStartupFlowAsync()
+    {
+        var pendingMigration = AssetsExtractor.GetPendingListsMigration();
+        _migrationCheckDone = true;
+
+        if (pendingMigration != null)
+        {
+            ShowListsMigrationModal(pendingMigration);
+        }
+
+        // Detect conflicting services/processes/drivers only when running elevated.
+        if (Program.IsAdministrator())
+        {
+            try
+            {
+                _pendingStartupConflicts = await SystemDiagnosticsService.DetectStartupConflictsAsync();
+            }
+            catch
+            {
+                _pendingStartupConflicts = new System.Collections.Generic.List<StartupConflictItem>();
+            }
+        }
+        else
+        {
+            _pendingStartupConflicts = new System.Collections.Generic.List<StartupConflictItem>();
+        }
+        _conflictsCheckDone = true;
+
+        ShowNextPendingStartupOverlay();
+
+        await CheckForGUIUpdatesOnStartupAsync();
+        if (Program.IsAdministrator() && SettingsManager.Instance.AutoUpdateDatabase && pendingMigration == null)
+        {
+            await Task.Run(async () =>
+            {
+                try { await ZapretService.UpdateIpsetListAsync(); } catch { }
+            });
+        }
+    }
+
+    private void ShowNextPendingStartupOverlay()
+    {
+        if (IsAnyBlockingStartupOverlayVisible())
+            return;
+
+        if (_pendingStartupConflicts.Count > 0)
+        {
+            ShowStartupConflictsModal(_pendingStartupConflicts, partialFailureMode: false);
+            return;
+        }
+
+        if (_deferredUpdateResult != null && _migrationCheckDone && _conflictsCheckDone)
+        {
+            var update = _deferredUpdateResult;
+            _deferredUpdateResult = null;
+            ShowUpdateModal(update);
+        }
+    }
+
+    // ── Administrator Rights Required Modal ──────────────────────────────────
+
+    private void ShowAdminRequiredModal()
+    {
+        PopulateAdminRequiredTexts();
+        AdminRequiredErrorText.Visibility = Visibility.Collapsed;
+        AdminRequiredErrorText.Text = "";
+        RestartAsAdminButton.IsEnabled = true;
+
+        AdminRequiredOverlay.Visibility = Visibility.Visible;
+        UpdateRootNavEnabled();
+
+        if (AccessibilityService.AreAnimationsEnabled())
+        {
+            ShowAdminRequiredStoryboard.Begin();
+        }
+        else
+        {
+            AdminRequiredOverlay.Opacity = 1.0;
+            AdminRequiredCardScale.ScaleX = 1.0;
+            AdminRequiredCardScale.ScaleY = 1.0;
+            AdminRequiredCardTranslate.Y = 0;
+        }
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            RestartAsAdminButton?.Focus(FocusState.Programmatic);
+        });
+    }
+
+    private void PopulateAdminRequiredTexts()
+    {
+        AdminRequiredTitleText.Text = LocalizationService.T(
+            "Требуются права администратора",
+            "Administrator rights required");
+        AdminRequiredSubtitleText.Text = LocalizationService.T(
+            "Приложение запущено без повышения привилегий",
+            "Application started without elevation");
+        AdminRequiredBadgeText.Text = LocalizationService.T("ПРАВА", "ADMIN");
+        AdminRequiredBodyText.Text = LocalizationService.T(
+            "Для работы обхода DPI (winws2.exe и драйвера WinDivert), включения TCP Timestamps, управления службой Windows и остановки конфликтующих программ Zapret Mirrly GUI должен запускаться от имени администратора.",
+            "Zapret Mirrly GUI must run as Administrator to operate DPI bypass (winws2.exe and WinDivert driver), enable TCP Timestamps, manage the Windows service, and stop conflicting programs.");
+        RestartAsAdminButtonText.Text = LocalizationService.T(
+            "Перезапустить от имени администратора",
+            "Restart as Administrator");
+        ContinueWithoutAdminButtonText.Text = LocalizationService.T(
+            "Продолжить без прав",
+            "Continue without admin");
+        ExitAppNoAdminButtonText.Text = LocalizationService.T("Выйти", "Exit");
+    }
+
+    private void HideAdminRequiredModal()
+    {
+        if (AccessibilityService.AreAnimationsEnabled())
+        {
+            HideAdminRequiredStoryboard.Begin();
+        }
+        else
+        {
+            AdminRequiredOverlay.Opacity = 0.0;
+            AdminRequiredOverlay.Visibility = Visibility.Collapsed;
+            UpdateRootNavEnabled();
+            StartPostAdminStartupFlow();
+        }
+    }
+
+    private void RestartAsAdmin_Click(object sender, RoutedEventArgs e)
+    {
+        RestartAsAdminButton.IsEnabled = false;
+        AdminRequiredErrorText.Visibility = Visibility.Collapsed;
+
+        if (Program.TryRelaunchAsAdministrator(Program.StartupArgs, out var error))
+        {
+            _ = ShutdownAndExitAsync(stopBypassAndDrivers: false);
+            return;
+        }
+
+        RestartAsAdminButton.IsEnabled = true;
+        AdminRequiredErrorText.Text = error ?? LocalizationService.T(
+            "Не удалось перезапустить с правами администратора. Попробуйте запустить файл вручную через ПКМ -> «Запуск от имени администратора».",
+            "Could not restart as Administrator. Try right-clicking the executable and selecting \"Run as administrator\".");
+        AdminRequiredErrorText.Visibility = Visibility.Visible;
+        AccessibilityService.Announce(AdminRequiredErrorText, AdminRequiredErrorText.Text);
+    }
+
+    private void ContinueWithoutAdmin_Click(object sender, RoutedEventArgs e) => HideAdminRequiredModal();
+
+    private void ExitAppNoAdmin_Click(object sender, RoutedEventArgs e) => ExitAppPublic();
+
+    private void AdminRequiredOverlay_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (AdminRequiredOverlay.Visibility != Visibility.Visible) return;
+
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            e.Handled = true;
+            RestartAsAdmin_Click(sender, e);
+        }
+        else if (e.Key == Windows.System.VirtualKey.Escape)
+        {
+            e.Handled = true;
+            HideAdminRequiredModal();
+        }
+    }
+
+    // ── Startup Conflicts Modal ──────────────────────────────────────────────
+
+    [Microsoft.UI.Xaml.Data.Bindable]
+    public sealed class StartupConflictDisplayItem : System.ComponentModel.INotifyPropertyChanged
+    {
+        public StartupConflictItem Model { get; }
+        public string DisplayName => Model.DisplayName;
+        public string CategoryLabel => Model.CategoryLabel;
+        public string Detail => Model.Detail;
+        public string ActionHint => Model.ActionHint;
+        public string AutomationName => $"{Model.DisplayName}, {Model.CategoryLabel}";
+
+        public bool IsSelected
+        {
+            get => Model.IsSelected;
+            set
+            {
+                if (Model.IsSelected == value) return;
+                Model.IsSelected = value;
+                OnPropertyChanged(nameof(IsSelected));
+            }
+        }
+
+        public bool CanToggle { get; set; } = true;
+        public bool ResolutionFailed => Model.ResolutionFailed;
+        public string ResolutionError => Model.ResolutionError;
+        public string ResolutionManualHint => Model.ResolutionManualHint;
+        public Visibility ErrorVisibility => Model.ResolutionFailed ? Visibility.Visible : Visibility.Collapsed;
+
+        public Brush BadgeBgBrush => Model.Kind switch
+        {
+            ConflictKind.BypassService or ConflictKind.OrphanDriver => ThemeTokens.GetBrush("StatusDangerBgBrush"),
+            ConflictKind.VpnService => ThemeTokens.GetBrush("StatusInfoBgBrush"),
+            _ => ThemeTokens.GetBrush("StatusWarningBgBrush")
+        };
+
+        public Brush BadgeBorderBrush => Model.Kind switch
+        {
+            ConflictKind.BypassService or ConflictKind.OrphanDriver => ThemeTokens.GetBrush("StatusDangerBorderBrush"),
+            ConflictKind.VpnService => ThemeTokens.GetBrush("StatusInfoBorderBrush"),
+            _ => ThemeTokens.GetBrush("StatusWarningBorderBrush")
+        };
+
+        public Brush BadgeFgBrush => Model.Kind switch
+        {
+            ConflictKind.BypassService or ConflictKind.OrphanDriver => ThemeTokens.GetBrush("StatusDangerBrush"),
+            ConflictKind.VpnService => ThemeTokens.GetBrush("StatusInfoBrush"),
+            _ => ThemeTokens.GetBrush("StatusWarningBrush")
+        };
+
+        public Brush RowBorderBrush => Model.ResolutionFailed
+            ? ThemeTokens.GetBrush("StatusDangerBorderBrush")
+            : ThemeTokens.GetBrush("CardBorderBrush");
+
+        public Brush RowBackgroundBrush => Model.ResolutionFailed
+            ? ThemeTokens.GetBrush("StatusDangerBgBrush")
+            : ThemeTokens.GetBrush("CardBackgroundBrush");
+
+        public StartupConflictDisplayItem(StartupConflictItem model, bool canToggle)
+        {
+            Model = model;
+            CanToggle = canToggle;
+        }
+
+        public void NotifyResolutionChanged()
+        {
+            OnPropertyChanged(nameof(ResolutionFailed));
+            OnPropertyChanged(nameof(ResolutionError));
+            OnPropertyChanged(nameof(ResolutionManualHint));
+            OnPropertyChanged(nameof(ErrorVisibility));
+            OnPropertyChanged(nameof(RowBorderBrush));
+            OnPropertyChanged(nameof(RowBackgroundBrush));
+            OnPropertyChanged(nameof(CanToggle));
+        }
+
+        public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
+
+        private void OnPropertyChanged(string propertyName)
+            => PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(propertyName));
+    }
+
+    private void ShowStartupConflictsModal(System.Collections.Generic.List<StartupConflictItem> conflicts, bool partialFailureMode)
+    {
+        _isConflictsPartialFailureMode = partialFailureMode;
+        _conflictDisplayItems.Clear();
+        foreach (var item in conflicts)
+        {
+            _conflictDisplayItems.Add(new StartupConflictDisplayItem(item, canToggle: !partialFailureMode && !_isResolvingConflicts));
+        }
+
+        PopulateStartupConflictsTexts();
+        UpdateConflictsActionButtons();
+
+        ConflictsBusyPanel.Visibility = Visibility.Collapsed;
+        ConflictsProgressRing.IsActive = false;
+
+        StartupConflictsOverlay.Visibility = Visibility.Visible;
+        UpdateRootNavEnabled();
+
+        if (AccessibilityService.AreAnimationsEnabled())
+        {
+            ShowStartupConflictsStoryboard.Begin();
+        }
+        else
+        {
+            StartupConflictsOverlay.Opacity = 1.0;
+            StartupConflictsCardScale.ScaleX = 1.0;
+            StartupConflictsCardScale.ScaleY = 1.0;
+            StartupConflictsCardTranslate.Y = 0;
+        }
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            Control? focusTarget = partialFailureMode ? RecheckConflictsButton : CloseSelectedConflictsButton;
+            focusTarget?.Focus(FocusState.Programmatic);
+        });
+    }
+
+    private void PopulateStartupConflictsTexts()
+    {
+        if (_isConflictsPartialFailureMode)
+        {
+            StartupConflictsTitleText.Text = LocalizationService.T(
+                "Не удалось закрыть часть конфликтов",
+                "Some conflicts could not be closed");
+            StartupConflictsSubtitleText.Text = LocalizationService.T(
+                "Закройте или остановите перечисленные программы и службы вручную, затем нажмите «Повторить проверку».",
+                "Close or stop the items below manually, then click \"Re-check\".");
+            StartupConflictsBadgeText.Text = LocalizationService.T("ВРУЧНУЮ", "MANUAL");
+            StartupConflictsBadge.Background = ThemeTokens.GetBrush("StatusDangerBgBrush");
+            StartupConflictsBadge.BorderBrush = ThemeTokens.GetBrush("StatusDangerBorderBrush");
+            StartupConflictsBadgeText.Foreground = ThemeTokens.GetBrush("StatusDangerBrush");
+            SkipConflictsButtonText.Text = LocalizationService.T("Закрыть", "Close");
+        }
+        else
+        {
+            StartupConflictsTitleText.Text = LocalizationService.T(
+                "Обнаружены конфликтующие программы и службы",
+                "Conflicting apps and services detected");
+            StartupConflictsSubtitleText.Text = LocalizationService.T(
+                "Они могут мешать работе winws2.exe и драйвера WinDivert. Выберите, что остановить.",
+                "They may interfere with winws2.exe and the WinDivert driver. Choose which items to stop.");
+            StartupConflictsBadgeText.Text = LocalizationService.T("КОНФЛИКТЫ", "CONFLICTS");
+            StartupConflictsBadge.Background = ThemeTokens.GetBrush("StatusWarningBgBrush");
+            StartupConflictsBadge.BorderBrush = ThemeTokens.GetBrush("StatusWarningBorderBrush");
+            StartupConflictsBadgeText.Foreground = ThemeTokens.GetBrush("StatusWarningBrush");
+            SkipConflictsButtonText.Text = LocalizationService.T("Пропустить", "Skip");
+        }
+
+        SelectAllConflictsButtonText.Text = LocalizationService.T("Выбрать все", "Select all");
+        DeselectAllConflictsButtonText.Text = LocalizationService.T("Снять выбор", "Clear");
+        CloseSelectedConflictsButtonText.Text = LocalizationService.T("Закрыть выбранное", "Close selected");
+        RecheckConflictsButtonText.Text = LocalizationService.T("Повторить проверку", "Re-check");
+        CloseAllConflictsButtonText.Text = LocalizationService.T("Закрыть всё", "Close all");
+
+        UpdateConflictsCountText();
+    }
+
+    private void UpdateConflictsCountText()
+    {
+        int total = _conflictDisplayItems.Count;
+        int selected = 0;
+        foreach (var item in _conflictDisplayItems)
+        {
+            if (item.IsSelected) selected++;
+        }
+        ConflictsCountText.Text = _isConflictsPartialFailureMode
+            ? LocalizationService.T($"Осталось элементов: {total}", $"Remaining items: {total}")
+            : LocalizationService.T($"Выбрано {selected} из {total}", $"Selected {selected} of {total}");
+    }
+
+    private void UpdateConflictsActionButtons()
+    {
+        if (_isUpdatingConflictButtons) return;
+        _isUpdatingConflictButtons = true;
+        try
+        {
+            bool anySelected = false;
+            foreach (var item in _conflictDisplayItems)
+            {
+                if (item.IsSelected) { anySelected = true; break; }
+            }
+
+            ConflictsSelectionBar.Visibility = _isConflictsPartialFailureMode ? Visibility.Collapsed : Visibility.Visible;
+            CloseSelectedConflictsButton.Visibility = _isConflictsPartialFailureMode ? Visibility.Collapsed : Visibility.Visible;
+            CloseAllConflictsButton.Visibility = _isConflictsPartialFailureMode ? Visibility.Collapsed : Visibility.Visible;
+            RecheckConflictsButton.Visibility = _isConflictsPartialFailureMode ? Visibility.Visible : Visibility.Collapsed;
+
+            CloseSelectedConflictsButton.IsEnabled = !_isResolvingConflicts && anySelected;
+            CloseAllConflictsButton.IsEnabled = !_isResolvingConflicts && _conflictDisplayItems.Count > 0;
+            RecheckConflictsButton.IsEnabled = !_isResolvingConflicts;
+            SkipConflictsButton.IsEnabled = !_isResolvingConflicts;
+            SelectAllConflictsButton.IsEnabled = !_isResolvingConflicts;
+            DeselectAllConflictsButton.IsEnabled = !_isResolvingConflicts;
+
+            foreach (var item in _conflictDisplayItems)
+            {
+                item.CanToggle = !_isResolvingConflicts && !_isConflictsPartialFailureMode;
+                item.NotifyResolutionChanged();
+            }
+
+            UpdateConflictsCountText();
+        }
+        finally
+        {
+            _isUpdatingConflictButtons = false;
+        }
+    }
+
+    private void HideStartupConflictsModal()
+    {
+        _pendingStartupConflicts.Clear();
+        if (AccessibilityService.AreAnimationsEnabled())
+        {
+            HideStartupConflictsStoryboard.Begin();
+        }
+        else
+        {
+            StartupConflictsOverlay.Opacity = 0.0;
+            StartupConflictsOverlay.Visibility = Visibility.Collapsed;
+            UpdateRootNavEnabled();
+            ShowNextPendingStartupOverlay();
+        }
+    }
+
+    private void ConflictCheckBox_Changed(object sender, RoutedEventArgs e)
+    {
+        if (ConflictsCountText == null || CloseSelectedConflictsButton == null) return;
+        UpdateConflictsActionButtons();
+    }
+
+    private void SelectAllConflicts_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var item in _conflictDisplayItems) item.IsSelected = true;
+        UpdateConflictsActionButtons();
+    }
+
+    private void DeselectAllConflicts_Click(object sender, RoutedEventArgs e)
+    {
+        foreach (var item in _conflictDisplayItems) item.IsSelected = false;
+        UpdateConflictsActionButtons();
+    }
+
+    private void CloseSelectedConflicts_Click(object sender, RoutedEventArgs e)
+    {
+        var selected = new System.Collections.Generic.List<StartupConflictItem>();
+        foreach (var item in _conflictDisplayItems)
+        {
+            if (item.IsSelected) selected.Add(item.Model);
+        }
+        if (selected.Count == 0) return;
+        _ = ExecuteConflictResolutionAsync(selected);
+    }
+
+    private void CloseAllConflicts_Click(object sender, RoutedEventArgs e)
+    {
+        var all = new System.Collections.Generic.List<StartupConflictItem>();
+        foreach (var item in _conflictDisplayItems)
+        {
+            item.IsSelected = true;
+            all.Add(item.Model);
+        }
+        if (all.Count == 0) return;
+        _ = ExecuteConflictResolutionAsync(all);
+    }
+
+    private async Task ExecuteConflictResolutionAsync(System.Collections.Generic.List<StartupConflictItem> targets)
+    {
+        if (_isResolvingConflicts) return;
+        _isResolvingConflicts = true;
+
+        ConflictsBusyPanel.Visibility = Visibility.Visible;
+        ConflictsProgressRing.IsActive = true;
+        ConflictsStatusText.Text = LocalizationService.T(
+            $"Остановка выбранных элементов ({targets.Count})...",
+            $"Stopping selected items ({targets.Count})...");
+        UpdateConflictsActionButtons();
+
+        System.Collections.Generic.List<ConflictResolutionItemResult> results;
+        try
+        {
+            results = await SystemDiagnosticsService.ResolveStartupConflictsAsync(targets);
+        }
+        catch (Exception ex)
+        {
+            results = targets.ConvertAll(t => new ConflictResolutionItemResult(
+                t,
+                false,
+                ex.Message,
+                LocalizationService.T("Остановите этот элемент вручную.", "Stop this item manually.")));
+        }
+
+        _isResolvingConflicts = false;
+        ConflictsProgressRing.IsActive = false;
+
+        var failed = new System.Collections.Generic.List<StartupConflictItem>();
+        foreach (var res in results)
+        {
+            if (!res.Success)
+            {
+                res.Item.ResolutionFailed = true;
+                res.Item.ResolutionError = res.Message;
+                res.Item.ResolutionManualHint = res.ManualHint;
+                failed.Add(res.Item);
+            }
+        }
+
+        if (failed.Count == 0)
+        {
+            ConflictsBusyPanel.Visibility = Visibility.Collapsed;
+            AccessibilityService.Announce(
+                RootNavigationView,
+                LocalizationService.T("Конфликтующие элементы остановлены.", "Conflicting items stopped."));
+            HideStartupConflictsModal();
+            return;
+        }
+
+        _pendingStartupConflicts = failed;
+        _isConflictsPartialFailureMode = true;
+        _conflictDisplayItems.Clear();
+        foreach (var item in failed)
+        {
+            _conflictDisplayItems.Add(new StartupConflictDisplayItem(item, canToggle: false));
+        }
+
+        PopulateStartupConflictsTexts();
+        UpdateConflictsActionButtons();
+        ConflictsStatusText.Text = LocalizationService.T(
+            $"Не удалось остановить: {failed.Count}. Закройте их вручную и повторите проверку.",
+            $"Failed to stop: {failed.Count}. Close them manually and re-check.");
+        ConflictsBusyPanel.Visibility = Visibility.Visible;
+        AccessibilityService.Announce(ConflictsStatusText, ConflictsStatusText.Text);
+    }
+
+    private async void RecheckConflicts_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isResolvingConflicts) return;
+        _isResolvingConflicts = true;
+
+        ConflictsBusyPanel.Visibility = Visibility.Visible;
+        ConflictsProgressRing.IsActive = true;
+        ConflictsStatusText.Text = LocalizationService.T("Повторная проверка конфликтов...", "Re-checking conflicts...");
+        UpdateConflictsActionButtons();
+
+        System.Collections.Generic.List<StartupConflictItem> remaining;
+        try
+        {
+            remaining = await SystemDiagnosticsService.DetectStartupConflictsAsync();
+        }
+        catch
+        {
+            remaining = new System.Collections.Generic.List<StartupConflictItem>();
+        }
+
+        _isResolvingConflicts = false;
+        ConflictsProgressRing.IsActive = false;
+
+        if (remaining.Count == 0)
+        {
+            ConflictsBusyPanel.Visibility = Visibility.Collapsed;
+            AccessibilityService.Announce(
+                RootNavigationView,
+                LocalizationService.T("Конфликты не обнаружены.", "No conflicts detected."));
+            HideStartupConflictsModal();
+            return;
+        }
+
+        _pendingStartupConflicts = remaining;
+        _isConflictsPartialFailureMode = false;
+        _conflictDisplayItems.Clear();
+        foreach (var item in remaining)
+        {
+            _conflictDisplayItems.Add(new StartupConflictDisplayItem(item, canToggle: true));
+        }
+
+        PopulateStartupConflictsTexts();
+        UpdateConflictsActionButtons();
+        ConflictsStatusText.Text = LocalizationService.T(
+            $"Всё ещё обнаружено: {remaining.Count}",
+            $"Still detected: {remaining.Count}");
+    }
+
+    private void SkipConflicts_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isResolvingConflicts) return;
+        HideStartupConflictsModal();
+    }
+
+    private void StartupConflictsOverlay_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Escape &&
+            StartupConflictsOverlay.Visibility == Visibility.Visible &&
+            !_isResolvingConflicts)
+        {
+            e.Handled = true;
+            HideStartupConflictsModal();
         }
     }
 

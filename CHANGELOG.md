@@ -4,6 +4,25 @@
 
 ---
 
+## [v2.1.5] — 2026-12-23
+### Исправление TCP Timestamps, стартовые модалки, выгрузка WinDivert и диагностика DNS/NXDOMAIN
+
+* **Исправление `TCP Timestamps` и паритет с Flowseal v2.0.0 (`Services\ZapretService.cs`, `Services\PresetManager.cs`, `Services\DiagnosticEngine.cs`, `Services\AssetsExtractor.cs`, `Services\ServiceStagingManager.cs`, `Assets\zapret.zip`)**:
+  * `EnableTcpTimestamps()` больше не затирает бит Timestamps: сохраняется бит Window Scaling, включается бит 1 (`(opts & 1) | 2`), выполняется `netsh interface tcp set global timestamps=enabled` с проверкой фактического состояния; `CheckTcpTimestamps()` разбирает вывод `netsh` построчно.
+  * Удалён UTF-8 BOM из `utils/youtube_ws.enabled` и `utils/game_filter.enabled` в `Assets\zapret.zip`, добавлена автоочистка `RepairUtilsFlagFiles()`, исправлена позиция `--wf-iface`, добавлен `--import=h` в `AutoHostlist`, уточнён разбор `exit 35` и `schannel` в DPI Checker (`TCP 16-20`).
+  * Добавлены защита от двойного запуска службы `zapret` и локального `winws2.exe`, логирование кода выхода `winws2.exe`, живое применение изменений настроек/фейков (`ApplyConfigChangesToActiveBypass`) и подгрузка истории логов на дашборд.
+* **Модальные окна прав администратора и конфликтов при запуске (`Program.cs`, `MainWindow.xaml`, `MainWindow.xaml.cs`, `Services\SystemDiagnosticsService.cs`, `Services\Win32ServiceManager.cs`)**:
+  * При отсутствии прав администратора отображается окно запроса с кнопкой перезапуска от имени администратора (одиночный `Mutex` освобождается до `runas` и восстанавливается при отмене).
+  * Добавлен селектор конфликтующих служб обхода, зависших драйверов `WinDivert`/`WinDivert14`, сторонних фильтров/VPN и процессов с выборочным закрытием, проверкой результата и ручными подсказками.
+* **Упорядоченное завершение `WinDivert` и процессов приложения (`Services\ZapretService.cs`, `MainWindow.xaml`, `MainWindow.xaml.cs`, `TrayWindow.xaml.cs`, `OverlayNotificationWindow.xaml`, `OverlayNotificationWindow.xaml.cs`, `Services\TgWsProxyService.cs`, `Services\NetworkMonitorService.cs`)**:
+  * `StopBypass()` завершает `winws2.exe`, затем при отсутствии активной службы Windows `zapret` выгружает `WinDivert`/`WinDivert14` и опрашивает SCM до полной остановки, только после чего фиксирует завершение `zapret`.
+  * Все точки выхода (включая трей) сведены в `ShutdownAndExitAsync` с отображением статуса в `ShutdownOverlay` или в тосте у трея при скрытом главном окне; остановка `mirrlyengine` на выходе сохраняет `TgWsProxyEnabled`, а `NetworkMonitorService` защищён от перезапуска во время завершения.
+* **Диагностика подмены DNS (`UDP/53 / NXDOMAIN`) и системный DoH (`Services\DnsProbeService.cs`, `Services\SystemDiagnosticsService.cs`, `Pages\DiagnosticsPage.xaml`, `Pages\DiagnosticsPage.xaml.cs`, `Services\LocalizationService.cs`)**:
+  * Добавлена проверка `dns_nxdomain_spoof`: сырой `UDP/53` к `8.8.8.8` / `1.1.1.1`, контрольный `TCP/53` и bootstrap-проверка RFC 8484 DoH по HTTP/2 для `Quad9`, `Google` и `Cloudflare` (устранён `HTTP 505` на `dns.quad9.net`).
+  * Добавлены выбор провайдера, включение системного DoH в Windows 11 (`autoupgrade=yes udpfallback=no`) и сброс IPv4 DNS на DHCP.
+
+---
+
 ## [v2.1.4] — 2026-12-21
 ### Миграция на MirrlyDev, иконки экосистемы и раздел поддержки
 

@@ -101,7 +101,7 @@
                                     <FontIcon x:Name="UpdateTooltipIcon" Glyph="&#xE930;" FontSize="13" Foreground="{ThemeResource StatusSuccessBrush}" VerticalAlignment="Center"/>
                                     <TextBlock x:Name="UpdateTooltipTitle" Text="Приложение актуально" FontWeight="SemiBold" FontSize="12.5" Foreground="{ThemeResource TextPrimaryBrush}" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <TextBlock x:Name="UpdateTooltipDesc" Text="Установлена последняя версия Zapret Mirrly GUI (v2.1.4)." FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" MaxWidth="220"/>
+                                <TextBlock x:Name="UpdateTooltipDesc" Text="Установлена последняя версия Zapret Mirrly GUI (v2.1.5)." FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" MaxWidth="220"/>
                             </StackPanel>
                         </ToolTip>
                     </ToolTipService.ToolTip>
@@ -215,8 +215,8 @@
                     <!-- Header -->
                     <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="12">
                         <StackPanel Grid.Column="0" Spacing="2">
-                            <TextBlock x:Name="UpdateModalTitleText" Text="Что нового в v2.1.4" FontSize="17" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
-                            <TextBlock x:Name="UpdateTagNameText" Text="Версия 2.1.4" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
+                            <TextBlock x:Name="UpdateModalTitleText" Text="Что нового в v2.1.5" FontSize="17" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" />
+                            <TextBlock x:Name="UpdateTagNameText" Text="Версия 2.1.5" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" />
                         </StackPanel>
 
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -363,6 +363,287 @@
                         <Button x:Name="ReplaceAllListsMigrationButton" Click="ReplaceAllListsMigration_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource SecondaryActionButtonStyle}" Height="34" HorizontalAlignment="Stretch" AutomationProperties.Name="Заменить все списки новыми из обновления">
                             <TextBlock x:Name="ReplaceAllListsMigrationButtonText" Text="Заменить все на новые из обновления" FontSize="12.5" />
                         </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Startup Conflicts Overlay -->
+        <Grid x:Name="StartupConflictsOverlay" Visibility="Collapsed" Opacity="0" Background="{ThemeResource OverlayBackdropBrush}" Canvas.ZIndex="1020" KeyDown="StartupConflictsOverlay_KeyDown" AutomationProperties.Name="Обнаружены конфликтующие программы и службы">
+            <Grid.Resources>
+                <Storyboard x:Name="ShowStartupConflictsStoryboard">
+                    <DoubleAnimation Storyboard.TargetName="StartupConflictsOverlay" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.18">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="StartupConflictsCardScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.20">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="StartupConflictsCardScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.20">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="StartupConflictsCardTranslate" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.20">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                </Storyboard>
+                <Storyboard x:Name="HideStartupConflictsStoryboard">
+                    <DoubleAnimation Storyboard.TargetName="StartupConflictsOverlay" Storyboard.TargetProperty="Opacity" To="0.0" Duration="0:0:0.15">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="StartupConflictsCardScale" Storyboard.TargetProperty="ScaleX" To="0.96" Duration="0:0:0.15">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="StartupConflictsCardScale" Storyboard.TargetProperty="ScaleY" To="0.96" Duration="0:0:0.15">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="StartupConflictsCardTranslate" Storyboard.TargetProperty="Y" To="12" Duration="0:0:0.15">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                </Storyboard>
+            </Grid.Resources>
+
+            <Border
+                x:Name="StartupConflictsCard"
+                MaxWidth="640"
+                MaxHeight="600"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Center"
+                Margin="48,24"
+                Background="{ThemeResource CardBackgroundBrush}"
+                BorderBrush="{ThemeResource CardBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="{StaticResource OverlayCornerRadius}"
+                Padding="22"
+                RenderTransformOrigin="0.5,0.5">
+                <Border.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="StartupConflictsCardScale" ScaleX="0.96" ScaleY="0.96" />
+                        <TranslateTransform x:Name="StartupConflictsCardTranslate" Y="12" />
+                    </TransformGroup>
+                </Border.RenderTransform>
+
+                <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="12">
+                    <!-- Header -->
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock x:Name="StartupConflictsTitleText" Text="Обнаружены конфликтующие программы и службы" FontSize="17" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="StartupConflictsSubtitleText" Text="Выберите элементы, которые нужно остановить перед работой обхода" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <Border x:Name="StartupConflictsBadge" Grid.Column="1" Background="{ThemeResource StatusWarningBgBrush}" BorderBrush="{ThemeResource StatusWarningBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="8,3" VerticalAlignment="Top">
+                            <TextBlock x:Name="StartupConflictsBadgeText" Text="КОНФЛИКТЫ" FontSize="10.5" Foreground="{ThemeResource StatusWarningBrush}" FontWeight="SemiBold" />
+                        </Border>
+                    </Grid>
+
+                    <!-- Selection Toolbar -->
+                    <Grid x:Name="ConflictsSelectionBar" Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                        <TextBlock x:Name="ConflictsCountText" Grid.Column="0" FontSize="12" Foreground="{ThemeResource TextMutedBrush}" VerticalAlignment="Center" />
+                        <Button x:Name="SelectAllConflictsButton" Grid.Column="1" Click="SelectAllConflicts_Click" Style="{StaticResource SecondaryActionButtonStyle}" Height="28" Padding="10,0" AutomationProperties.Name="Выбрать все конфликты">
+                            <TextBlock x:Name="SelectAllConflictsButtonText" Text="Выбрать все" FontSize="11.5" />
+                        </Button>
+                        <Button x:Name="DeselectAllConflictsButton" Grid.Column="2" Click="DeselectAllConflicts_Click" Style="{StaticResource SecondaryActionButtonStyle}" Height="28" Padding="10,0" AutomationProperties.Name="Снять выбор">
+                            <TextBlock x:Name="DeselectAllConflictsButtonText" Text="Снять выбор" FontSize="11.5" />
+                        </Button>
+                    </Grid>
+
+                    <!-- Conflicts List -->
+                    <Border Grid.Row="2" Background="{ThemeResource ConsoleBackgroundBrush}" BorderBrush="{ThemeResource ConsoleBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="8">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="320">
+                            <ItemsControl x:Name="StartupConflictsItemsControl">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Margin="2,3" Padding="10,8" CornerRadius="6" BorderBrush="{Binding RowBorderBrush}" BorderThickness="1" Background="{Binding RowBackgroundBrush}">
+                                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                                <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}" IsEnabled="{Binding CanToggle}" MinWidth="24" VerticalAlignment="Top" Margin="0,1,0,0" Checked="ConflictCheckBox_Changed" Unchecked="ConflictCheckBox_Changed" AutomationProperties.Name="{Binding AutomationName}" />
+                                                <StackPanel Grid.Column="1" Spacing="3">
+                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                        <TextBlock Grid.Column="0" Text="{Binding DisplayName}" FontSize="13" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                                                        <Border Grid.Column="1" Background="{Binding BadgeBgBrush}" BorderBrush="{Binding BadgeBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Top">
+                                                            <TextBlock Text="{Binding CategoryLabel}" FontSize="10" FontWeight="SemiBold" Foreground="{Binding BadgeFgBrush}" />
+                                                        </Border>
+                                                    </Grid>
+                                                    <TextBlock Text="{Binding Detail}" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                                                    <TextBlock Text="{Binding ActionHint}" FontSize="11" Foreground="{ThemeResource TextMutedBrush}" TextWrapping="Wrap" />
+                                                    <StackPanel Visibility="{Binding ErrorVisibility}" Spacing="2" Margin="0,4,0,0">
+                                                        <TextBlock Text="{Binding ResolutionError}" FontSize="11.5" FontWeight="SemiBold" Foreground="{ThemeResource StatusDangerBrush}" TextWrapping="Wrap" />
+                                                        <TextBlock Text="{Binding ResolutionManualHint}" FontSize="11" Foreground="{ThemeResource StatusWarningBrush}" TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Border>
+
+                    <!-- Status / Progress Line -->
+                    <StackPanel x:Name="ConflictsBusyPanel" Grid.Row="3" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
+                        <ProgressRing x:Name="ConflictsProgressRing" Width="16" Height="16" IsActive="False" />
+                        <TextBlock x:Name="ConflictsStatusText" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <!-- Actions -->
+                    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                        <Button x:Name="CloseSelectedConflictsButton" Grid.Column="0" Click="CloseSelectedConflicts_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource PremiumAccentButtonStyle}" Height="36" HorizontalAlignment="Stretch" AutomationProperties.Name="Закрыть выбранные конфликты">
+                            <TextBlock x:Name="CloseSelectedConflictsButtonText" Text="Закрыть выбранное" FontWeight="SemiBold" />
+                        </Button>
+                        <Button x:Name="RecheckConflictsButton" Grid.Column="0" Click="RecheckConflicts_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource PremiumAccentButtonStyle}" Height="36" HorizontalAlignment="Stretch" Visibility="Collapsed" AutomationProperties.Name="Повторить проверку конфликтов">
+                            <TextBlock x:Name="RecheckConflictsButtonText" Text="Повторить проверку" FontWeight="SemiBold" />
+                        </Button>
+                        <Button x:Name="CloseAllConflictsButton" Grid.Column="1" Click="CloseAllConflicts_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource SecondaryActionButtonStyle}" Height="36" MinWidth="120" AutomationProperties.Name="Закрыть все конфликты">
+                            <TextBlock x:Name="CloseAllConflictsButtonText" Text="Закрыть всё" FontSize="12.5" />
+                        </Button>
+                        <Button x:Name="SkipConflictsButton" Grid.Column="2" Click="SkipConflicts_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource SecondaryActionButtonStyle}" Height="36" MinWidth="104" AutomationProperties.Name="Пропустить проверку конфликтов">
+                            <TextBlock x:Name="SkipConflictsButtonText" Text="Пропустить" FontSize="12.5" />
+                        </Button>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Administrator Rights Required Overlay -->
+        <Grid x:Name="AdminRequiredOverlay" Visibility="Collapsed" Opacity="0" Background="{ThemeResource OverlayBackdropBrush}" Canvas.ZIndex="1030" KeyDown="AdminRequiredOverlay_KeyDown" AutomationProperties.Name="Требуются права администратора">
+            <Grid.Resources>
+                <Storyboard x:Name="ShowAdminRequiredStoryboard">
+                    <DoubleAnimation Storyboard.TargetName="AdminRequiredOverlay" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.18">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="AdminRequiredCardScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.20">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="AdminRequiredCardScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.20">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="AdminRequiredCardTranslate" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.20">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                </Storyboard>
+                <Storyboard x:Name="HideAdminRequiredStoryboard">
+                    <DoubleAnimation Storyboard.TargetName="AdminRequiredOverlay" Storyboard.TargetProperty="Opacity" To="0.0" Duration="0:0:0.15">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="AdminRequiredCardScale" Storyboard.TargetProperty="ScaleX" To="0.96" Duration="0:0:0.15">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="AdminRequiredCardScale" Storyboard.TargetProperty="ScaleY" To="0.96" Duration="0:0:0.15">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="AdminRequiredCardTranslate" Storyboard.TargetProperty="Y" To="12" Duration="0:0:0.15">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                </Storyboard>
+            </Grid.Resources>
+
+            <Border
+                x:Name="AdminRequiredCard"
+                MaxWidth="520"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Center"
+                Margin="48,24"
+                Background="{ThemeResource CardBackgroundBrush}"
+                BorderBrush="{ThemeResource CardBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="{StaticResource OverlayCornerRadius}"
+                Padding="22"
+                RenderTransformOrigin="0.5,0.5">
+                <Border.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="AdminRequiredCardScale" ScaleX="0.96" ScaleY="0.96" />
+                        <TranslateTransform x:Name="AdminRequiredCardTranslate" Y="12" />
+                    </TransformGroup>
+                </Border.RenderTransform>
+
+                <Grid RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="14">
+                    <!-- Header -->
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock x:Name="AdminRequiredTitleText" Text="Требуются права администратора" FontSize="17" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="AdminRequiredSubtitleText" Text="Приложение запущено без повышения привилегий" FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <Border Grid.Column="1" Background="{ThemeResource StatusDangerBgBrush}" BorderBrush="{ThemeResource StatusDangerBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="8,3" VerticalAlignment="Top">
+                            <TextBlock x:Name="AdminRequiredBadgeText" Text="ПРАВА" FontSize="10.5" Foreground="{ThemeResource StatusDangerBrush}" FontWeight="SemiBold" />
+                        </Border>
+                    </Grid>
+
+                    <!-- Explanation -->
+                    <Border Grid.Row="1" Background="{ThemeResource ConsoleBackgroundBrush}" BorderBrush="{ThemeResource ConsoleBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
+                        <TextBlock x:Name="AdminRequiredBodyText" TextWrapping="Wrap" FontSize="12.5" Foreground="{ThemeResource TextPrimaryBrush}" LineHeight="20" Text="Для работы обхода DPI (winws2.exe и драйвера WinDivert), включения TCP Timestamps, управления службой Windows и остановки конфликтующих программ Zapret Mirrly GUI должен запускаться от имени администратора." />
+                    </Border>
+
+                    <!-- Error note -->
+                    <TextBlock x:Name="AdminRequiredErrorText" Grid.Row="2" FontSize="12" Foreground="{ThemeResource StatusDangerBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+
+                    <!-- Actions -->
+                    <StackPanel Grid.Row="3" Spacing="8">
+                        <Button x:Name="RestartAsAdminButton" Click="RestartAsAdmin_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource PremiumAccentButtonStyle}" Height="36" HorizontalAlignment="Stretch" AutomationProperties.Name="Перезапустить от имени администратора">
+                            <TextBlock x:Name="RestartAsAdminButtonText" Text="Перезапустить от имени администратора" FontWeight="SemiBold" />
+                        </Button>
+                        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                            <Button x:Name="ContinueWithoutAdminButton" Grid.Column="0" Click="ContinueWithoutAdmin_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource SecondaryActionButtonStyle}" Height="34" HorizontalAlignment="Stretch" AutomationProperties.Name="Продолжить без прав администратора">
+                                <TextBlock x:Name="ContinueWithoutAdminButtonText" Text="Продолжить без прав" FontSize="12.5" />
+                            </Button>
+                            <Button x:Name="ExitAppNoAdminButton" Grid.Column="1" Click="ExitAppNoAdmin_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource SecondaryActionButtonStyle}" Height="34" HorizontalAlignment="Stretch" AutomationProperties.Name="Выйти из приложения">
+                                <TextBlock x:Name="ExitAppNoAdminButtonText" Text="Выйти" FontSize="12.5" />
+                            </Button>
+                        </Grid>
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- Shutdown Progress Overlay -->
+        <Grid x:Name="ShutdownOverlay" Visibility="Collapsed" Background="{ThemeResource OverlayBackdropBrush}" Canvas.ZIndex="1040" AutomationProperties.Name="Завершение работы Zapret Mirrly GUI">
+            <Border
+                MaxWidth="420"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Margin="24"
+                Background="{ThemeResource CardBackgroundBrush}"
+                BorderBrush="{ThemeResource CardBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="{StaticResource OverlayCornerRadius}"
+                Padding="20">
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
+                    <Grid Grid.Column="0" Width="28" Height="28" VerticalAlignment="Center">
+                        <ProgressRing x:Name="ShutdownProgressRing" Width="24" Height="24" IsActive="False" Foreground="{ThemeResource BrandAccentBrush}" />
+                        <FontIcon x:Name="ShutdownCompleteIcon" Glyph="&#xE73E;" FontSize="20" Foreground="{ThemeResource StatusSuccessBrush}" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw" />
+                    </Grid>
+                    <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                        <TextBlock x:Name="ShutdownTitleText" Text="Завершение работы..." FontSize="15" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="ShutdownDetailText" Text="Остановка процесса winws2.exe и драйвера WinDivert..." FontSize="12.5" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
                     </StackPanel>
                 </Grid>
             </Border>

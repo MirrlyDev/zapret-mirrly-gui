@@ -19,6 +19,9 @@ public static class ZapretService
     private const string ExpectedIpsetSha256 = "3CC04A2921AB490134C68B6609612F49CA7F69524AD3DDD4C144AFC6C3E6CA59";
     private const string ExpectedHostsSha256 = "F0AD6AF666C8642003E2C5F4F9B181E99BE95DCF15693572ECCEE4D39A3A86C0";
 
+    private static readonly object _processLock = new();
+    private static readonly object _lifecycleLock = new();
+    private static volatile bool _isShuttingDown;
     private static Process? _runningProcess;
     private static string _activePreset = "";
     private static string? _activeGameFilterMode;
@@ -26,11 +29,49 @@ public static class ZapretService
     private const int MaxLogHistory = 2000;
 
     public sealed record ListApplyResult(bool LocalRestarted, bool ServiceSynced, bool ServiceRestarted, string? Error);
+    public sealed record ZapretStopResult(
+        bool HadLocalProcess,
+        bool KilledOrphans,
+        bool ManagedServiceStillRunning,
+        bool WinDivertWasActive,
+        bool WinDivertStopped,
+        string? RemainingDriverStatus);
+
+    public static void BeginShutdown() => _isShuttingDown = true;
+    public static bool IsShuttingDown => _isShuttingDown;
 
     public static event Action<string>? OnLogReceived;
     public static event Action<bool>? OnStatusChanged;
 
-    public static bool IsRunning => _runningProcess != null && !_runningProcess.HasExited;
+    public static bool IsRunning
+    {
+        get
+        {
+            lock (_processLock)
+            {
+                try { return _runningProcess != null && !_runningProcess.HasExited; }
+                catch { return false; }
+            }
+        }
+    }
+    public static string ActivePreset
+    {
+        get
+        {
+            lock (_processLock) { return _activePreset; }
+        }
+    }
+    public static int? ActiveProcessId
+    {
+        get
+        {
+            lock (_processLock)
+            {
+                try { return _runningProcess != null && !_runningProcess.HasExited ? _runningProcess.Id : null; }
+                catch { return null; }
+            }
+        }
+    }
     public static bool IsDiagnosticsRunning { get; set; } = false;
 
     private static string RunElevated(string fileName, string arguments, int timeoutMs = 15000)
@@ -176,100 +217,421 @@ public static class ZapretService
 
     public static void StartBypass(string batchFilename, string? gameFilterMode = null)
     {
-        if (IsRunning) StopBypass();
-        KillAllWinwsProcesses();
-        System.Threading.Thread.Sleep(200);
-
-        PresetManager.EnsureUserListsExist();
-        ListFileHelper.RepairAllListsInDirectory(FindListsDirectory());
-        EnableTcpTimestamps();
-
-        _activePreset = batchFilename;
-        _activeGameFilterMode = gameFilterMode;
-
-        var root = FindZapretRoot();
-        var winwsPath = GetWinwsExecutablePath(root);
-        var args = ParseArgumentsFromBatch(batchFilename, gameFilterMode, forService: false);
-
-        Log($"[SERVICE] Запуск {batchFilename} (winws2.exe, фоновый режим)...");
-        Log($"[CMD] \"{winwsPath}\" {args}");
-
-        var startInfo = new ProcessStartInfo
+        lock (_lifecycleLock)
         {
-            FileName = winwsPath,
-            Arguments = args,
-            WorkingDirectory = Path.Combine(root, "bin"),
-            UseShellExecute = true,
-            Verb = "runas",
-            WindowStyle = ProcessWindowStyle.Hidden
-        };
-
-        try
-        {
-            _runningProcess = new Process { StartInfo = startInfo };
-            _runningProcess.EnableRaisingEvents = true;
-            _runningProcess.Exited += (s, e) =>
+            if (_isShuttingDown)
             {
+                Log("[SERVICE] Запуск отменён: приложение завершает работу.");
+                return;
+            }
+            if (IsRunning) StopBypass();
+            EnsureNoConflictingServiceBeforeLocalStart();
+            KillAllWinwsProcesses();
+            System.Threading.Thread.Sleep(250);
+
+            PresetManager.EnsureUserListsExist();
+            ListFileHelper.RepairAllListsInDirectory(FindListsDirectory());
+            EnableTcpTimestamps();
+
+            var effectiveMode = string.IsNullOrWhiteSpace(gameFilterMode)
+                ? PresetManager.GetGameFilterConfig().Mode
+                : gameFilterMode.Trim().ToLowerInvariant();
+
+            var root = FindZapretRoot();
+            var winwsPath = GetWinwsExecutablePath(root);
+            var args = ParseArgumentsFromBatch(batchFilename, effectiveMode, forService: false);
+            if (string.IsNullOrWhiteSpace(args))
+            {
+                Log($"[SERVICE ERROR] Не удалось разобрать аргументы пресета {batchFilename}.");
                 OnStatusChanged?.Invoke(false);
-                Log("[SERVICE] Процесс winws2.exe завершён.");
+                return;
+            }
+
+            Log($"[SERVICE] Запуск {batchFilename} (winws2.exe, фоновый режим)...");
+            Log($"[CMD] \"{winwsPath}\" {args}");
+
+            var startInfo = new ProcessStartInfo
+            {
+                FileName = winwsPath,
+                Arguments = args,
+                WorkingDirectory = Path.Combine(root, "bin"),
+                UseShellExecute = true,
+                Verb = "runas",
+                WindowStyle = ProcessWindowStyle.Hidden
             };
 
-            _runningProcess.Start();
-            OnStatusChanged?.Invoke(true);
-            Log($"[SERVICE] winws2.exe успешно запущен в фоновом режиме (PID: {_runningProcess.Id}).");
-        }
-        catch (Exception ex)
-        {
-            Log($"[SERVICE ERROR] Не удалось запустить winws2.exe: {ex.Message}");
-            _runningProcess = null;
-            OnStatusChanged?.Invoke(false);
-        }
-    }
+            Process? proc = null;
+            int exitLogged = 0;
 
-    public static void StopBypass()
-    {
-        if (_runningProcess != null)
-        {
             try
             {
-                if (!_runningProcess.HasExited)
+                proc = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
+                proc.Exited += (s, e) =>
                 {
-                    Log("[SERVICE] Завершение процесса winws2.exe...");
-                    _runningProcess.Kill(entireProcessTree: true);
+                    int? code = null;
+                    try { code = proc.ExitCode; } catch { }
+
+                    bool isCurrent;
+                    lock (_processLock)
+                    {
+                        isCurrent = ReferenceEquals(_runningProcess, proc);
+                        if (isCurrent)
+                        {
+                            _runningProcess = null;
+                            _activePreset = "";
+                            _activeGameFilterMode = null;
+                        }
+                    }
+
+                    if (isCurrent && System.Threading.Interlocked.Exchange(ref exitLogged, 1) == 0)
+                    {
+                        OnStatusChanged?.Invoke(false);
+                        string codeSuffix = code.HasValue ? $" (код: {code.Value})" : "";
+                        Log($"[SERVICE] Процесс winws2.exe завершён{codeSuffix}.");
+                    }
+                };
+
+                proc.Start();
+                lock (_processLock)
+                {
+                    _runningProcess = proc;
+                    _activePreset = batchFilename;
+                    _activeGameFilterMode = effectiveMode;
                 }
+
+                // Wait briefly to catch immediate exit caused by WinDivert/service conflicts or bad CLI arguments.
+                if (proc.WaitForExit(350))
+                {
+                    int? exitCode = null;
+                    try { exitCode = proc.ExitCode; } catch { }
+
+                    lock (_processLock)
+                    {
+                        if (ReferenceEquals(_runningProcess, proc))
+                        {
+                            _runningProcess = null;
+                            _activePreset = "";
+                            _activeGameFilterMode = null;
+                        }
+                    }
+
+                    if (System.Threading.Interlocked.Exchange(ref exitLogged, 1) == 0)
+                    {
+                        string codeInfo = exitCode.HasValue ? $" (код: {exitCode.Value})" : "";
+                        Log($"[SERVICE ERROR] winws2.exe завершился сразу после запуска{codeInfo}. Проверьте конфликт со службой zapret/WinDivert, антивирусом или параметрами пресета.");
+                        OnStatusChanged?.Invoke(false);
+                    }
+                    try { proc.Dispose(); } catch { }
+                    return;
+                }
+
+                OnStatusChanged?.Invoke(true);
+                Log($"[SERVICE] winws2.exe успешно запущен в фоновом режиме (PID: {proc.Id}).");
             }
             catch (Exception ex)
             {
-                Log($"[SERVICE ERROR] Ошибка при завершении процесса: {ex.Message}");
-            }
-            finally
-            {
-                _runningProcess.Dispose();
-                _runningProcess = null;
+                Log($"[SERVICE ERROR] Не удалось запустить winws2.exe: {ex.Message}");
+                lock (_processLock)
+                {
+                    if (ReferenceEquals(_runningProcess, proc))
+                    {
+                        _runningProcess = null;
+                        _activePreset = "";
+                        _activeGameFilterMode = null;
+                    }
+                }
+                try { proc?.Dispose(); } catch { }
                 OnStatusChanged?.Invoke(false);
-                Log("[SERVICE] Процесс winws2.exe завершен.");
+            }
+        }
+    }
+
+    private static readonly string[] WinDivertServiceNames = { "WinDivert", "WinDivert14" };
+
+    public static bool IsManagedZapretServiceActive()
+    {
+        try
+        {
+            string svcStatus = GetServiceStatus().ToUpperInvariant();
+            return svcStatus is "RUNNING" or "START_PENDING" or "STOP_PENDING";
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static bool IsAnyZapretProcessRunning()
+    {
+        foreach (var procName in new[] { "winws2", "winws" })
+        {
+            try
+            {
+                var procs = Process.GetProcessesByName(procName);
+                try
+                {
+                    if (procs.Length > 0)
+                        return true;
+                }
+                finally
+                {
+                    foreach (var p in procs)
+                    {
+                        try { p.Dispose(); } catch { }
+                    }
+                }
+            }
+            catch { }
+        }
+        return false;
+    }
+
+    public static bool IsAnyWinDivertActive()
+    {
+        foreach (var driverName in WinDivertServiceNames)
+        {
+            try
+            {
+                string st = Win32ServiceManager.GetServiceStatusName(driverName).ToUpperInvariant();
+                if (st is "RUNNING" or "START_PENDING" or "STOP_PENDING")
+                    return true;
+            }
+            catch { }
+        }
+        return false;
+    }
+
+    private static string? GetActiveWinDivertSummary()
+    {
+        var active = new List<string>();
+        foreach (var driverName in WinDivertServiceNames)
+        {
+            try
+            {
+                string st = Win32ServiceManager.GetServiceStatusName(driverName).ToUpperInvariant();
+                if (st is "RUNNING" or "START_PENDING" or "STOP_PENDING")
+                    active.Add($"{driverName}: {st}");
+            }
+            catch { }
+        }
+        return active.Count > 0 ? string.Join(", ", active) : null;
+    }
+
+    private static bool StopAndUnloadWinDivertInternal(
+        Action<string>? onProgress,
+        out bool wasActive,
+        out string? remainingStatus)
+    {
+        wasActive = false;
+        remainingStatus = null;
+
+        if (!Program.IsAdministrator())
+        {
+            remainingStatus = GetActiveWinDivertSummary();
+            wasActive = remainingStatus != null;
+            return !wasActive;
+        }
+
+        foreach (var driverName in WinDivertServiceNames)
+        {
+            string driverStatus = Win32ServiceManager.GetServiceStatusName(driverName).ToUpperInvariant();
+            if (driverStatus is not ("RUNNING" or "START_PENDING" or "STOP_PENDING"))
+                continue;
+
+            wasActive = true;
+            onProgress?.Invoke(LocalizationService.T(
+                $"Остановка драйвера {driverName}...",
+                $"Stopping {driverName} driver..."));
+            Log($"[SERVICE] Остановка и выгрузка драйвера {driverName} ({driverStatus})...");
+
+            Win32ServiceManager.RemoveWin32Service(driverName);
+
+            string afterWin32 = Win32ServiceManager.GetServiceStatusName(driverName).ToUpperInvariant();
+            if (afterWin32 is "RUNNING" or "START_PENDING" or "STOP_PENDING")
+            {
+                ExecuteCommand("sc.exe", $"stop {driverName}");
+                ExecuteCommand("sc.exe", $"delete {driverName}");
             }
         }
 
-        KillAllWinwsProcesses();
-        _activePreset = "";
-        _activeGameFilterMode = null;
+        if (!wasActive)
+            return true;
+
+        // Wait up to 4s for Windows kernel driver handles to finish closing and unload.
+        for (int i = 0; i < 20; i++)
+        {
+            remainingStatus = GetActiveWinDivertSummary();
+            if (remainingStatus == null)
+                return true;
+            System.Threading.Thread.Sleep(200);
+        }
+
+        remainingStatus = GetActiveWinDivertSummary();
+        return remainingStatus == null;
+    }
+
+    private static void EnsureNoConflictingServiceBeforeLocalStart()
+    {
+        try
+        {
+            if (IsManagedZapretServiceActive())
+            {
+                string svcStatus = GetServiceStatus().ToUpperInvariant();
+                Log($"[SERVICE] Обнаружена активная служба Windows zapret ({svcStatus}). Остановка и удаление перед запуском GUI...");
+                RemoveServiceCore(stopLocalFirst: false);
+                return;
+            }
+
+            if (!StopAndUnloadWinDivertInternal(onProgress: null, out var wasActive, out var remaining) && wasActive)
+            {
+                Log($"[SERVICE WARNING] Зависший драйвер WinDivert не удалось полностью выгрузить ({remaining}).");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"[SERVICE WARNING] Ошибка проверки конфликтующих служб: {ex.Message}");
+        }
+    }
+
+    public static ZapretStopResult StopBypass(bool unloadWinDivert = true, Action<string>? onProgress = null)
+    {
+        lock (_lifecycleLock)
+        {
+            bool hadLocalProcess = StopLocalProcessInternal(onProgress);
+            bool managedServiceActive = IsManagedZapretServiceActive();
+            bool killedOrphans = false;
+            bool winDivertWasActive = false;
+            bool winDivertStopped = true;
+            string? remainingDriverStatus = null;
+
+            if (!managedServiceActive)
+            {
+                killedOrphans = KillAllWinwsProcessesInternal();
+
+                if (unloadWinDivert)
+                {
+                    winDivertStopped = StopAndUnloadWinDivertInternal(
+                        onProgress,
+                        out winDivertWasActive,
+                        out remainingDriverStatus);
+
+                    if (winDivertWasActive)
+                    {
+                        if (winDivertStopped)
+                        {
+                            Log("[SERVICE] Драйвер WinDivert полностью остановлен.");
+                        }
+                        else
+                        {
+                            Log($"[SERVICE WARNING] Драйвер WinDivert всё ещё активен ({remainingDriverStatus}). Возможно, его удерживает сторонний процесс.");
+                        }
+                    }
+                }
+            }
+            else if (hadLocalProcess)
+            {
+                Log("[SERVICE] Локальный процесс остановлен. Служба Windows zapret остаётся активной.");
+            }
+
+            if (hadLocalProcess || killedOrphans || winDivertWasActive)
+            {
+                string completionText = remainingDriverStatus != null
+                    ? LocalizationService.T(
+                        $"Процесс zapret завершён, но WinDivert активен ({remainingDriverStatus}).",
+                        $"zapret process stopped, but WinDivert is still active ({remainingDriverStatus}).")
+                    : managedServiceActive
+                        ? LocalizationService.T(
+                            "Локальный процесс zapret завершён. Служба Windows продолжает работу.",
+                            "Local zapret process stopped. Windows service remains running.")
+                        : LocalizationService.T(
+                            "Процесс zapret завершён.",
+                            "zapret process stopped.");
+
+                onProgress?.Invoke(completionText);
+                Log(winDivertWasActive && winDivertStopped
+                    ? "[SERVICE] Процесс zapret и драйвер WinDivert завершены."
+                    : "[SERVICE] Процесс zapret завершён.");
+            }
+
+            OnStatusChanged?.Invoke(false);
+
+            return new ZapretStopResult(
+                hadLocalProcess,
+                killedOrphans,
+                managedServiceActive,
+                winDivertWasActive,
+                winDivertStopped,
+                remainingDriverStatus);
+        }
+    }
+
+    private static bool StopLocalProcessInternal(Action<string>? onProgress = null)
+    {
+        Process? proc;
+        lock (_processLock)
+        {
+            proc = _runningProcess;
+            _runningProcess = null;
+            _activePreset = "";
+            _activeGameFilterMode = null;
+        }
+
+        if (proc == null)
+            return false;
+
+        try
+        {
+            if (!proc.HasExited)
+            {
+                onProgress?.Invoke(LocalizationService.T(
+                    "Остановка процесса winws2.exe...",
+                    "Stopping winws2.exe process..."));
+                Log("[SERVICE] Завершение процесса winws2.exe...");
+                proc.Kill(entireProcessTree: true);
+                try { proc.WaitForExit(3000); } catch { }
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log($"[SERVICE ERROR] Ошибка при завершении процесса: {ex.Message}");
+            return true;
+        }
+        finally
+        {
+            try { proc.Dispose(); } catch { }
+        }
     }
 
     public static void KillAllWinwsProcesses()
     {
+        _ = KillAllWinwsProcessesInternal();
+    }
+
+    private static bool KillAllWinwsProcessesInternal()
+    {
+        bool killedAny = false;
         foreach (var procName in new[] { "winws2", "winws" })
         {
             try
             {
                 foreach (var proc in Process.GetProcessesByName(procName))
                 {
-                    try
+                    using (proc)
                     {
-                        proc.Kill(true);
-                        Log($"[SERVICE] Принудительно завершен процесс {procName}.exe (PID: {proc.Id})");
+                        try
+                        {
+                            int pid = proc.Id;
+                            if (!proc.HasExited)
+                            {
+                                proc.Kill(true);
+                                try { proc.WaitForExit(3000); } catch { }
+                                killedAny = true;
+                                Log($"[SERVICE] Принудительно завершен процесс {procName}.exe (PID: {pid})");
+                            }
+                        }
+                        catch { }
                     }
-                    catch { }
                 }
             }
             catch (Exception ex)
@@ -277,6 +639,7 @@ public static class ZapretService
                 Log($"[SERVICE ERROR] Не удалось завершить процессы {procName}.exe: {ex.Message}");
             }
         }
+        return killedAny;
     }
 
     public static string ExecuteCommand(string fileName, string arguments)
@@ -415,9 +778,37 @@ public static class ZapretService
         return LocalizationService.T("Ошибка при установке службы zapret.", "Failed to install zapret service.");
     }
 
+    public static string? GetInstalledServiceStrategy()
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"System\CurrentControlSet\Services\zapret");
+            var val = key?.GetValue("zapret-discord-youtube")?.ToString()?.Trim();
+            if (string.IsNullOrWhiteSpace(val)) return null;
+            return val.EndsWith(".bat", StringComparison.OrdinalIgnoreCase) ? val : val + ".bat";
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static string RemoveService()
     {
+        lock (_lifecycleLock)
+        {
+            return RemoveServiceCore(stopLocalFirst: true);
+        }
+    }
+
+    private static string RemoveServiceCore(bool stopLocalFirst)
+    {
         Log("[SERVICE] Остановка и удаление службы zapret...");
+        if (stopLocalFirst)
+        {
+            StopLocalProcessInternal();
+        }
+
         Win32ServiceManager.RemoveWin32Service("zapret");
         Win32ServiceManager.RemoveWin32Service("WinDivert");
         Win32ServiceManager.RemoveWin32Service("WinDivert14");
@@ -429,7 +820,19 @@ public static class ZapretService
         ExecuteCommand("sc.exe", "stop WinDivert14");
         ExecuteCommand("sc.exe", "delete WinDivert14");
 
+        for (int i = 0; i < 20; i++)
+        {
+            string st = GetServiceStatus().ToUpperInvariant();
+            if (st is not ("RUNNING" or "START_PENDING" or "STOP_PENDING") &&
+                GetActiveWinDivertSummary() == null)
+            {
+                break;
+            }
+            System.Threading.Thread.Sleep(200);
+        }
+
         KillAllWinwsProcesses();
+        OnStatusChanged?.Invoke(false);
         ServiceStagingManager.CleanupServiceDirectory();
         return "Служба zapret удалена.";
     }
@@ -456,25 +859,119 @@ public static class ZapretService
         }
     }
 
-    public static void EnableTcpTimestamps()
+    public static bool TryParseNetshTimestampsEnabled(string? netshOutput, out bool enabled)
+    {
+        enabled = false;
+        if (string.IsNullOrWhiteSpace(netshOutput))
+            return false;
+
+        foreach (var raw in netshOutput.Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var line = raw.Trim();
+            if (line.IndexOf("RFC 1323", StringComparison.OrdinalIgnoreCase) < 0 &&
+                line.IndexOf("timestamps", StringComparison.OrdinalIgnoreCase) < 0 &&
+                line.IndexOf("метки времени", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                continue;
+            }
+
+            int colon = line.IndexOf(':');
+            string val = colon >= 0 ? line.Substring(colon + 1).Trim() : line;
+
+            if (Regex.IsMatch(val, @"\b(enabled|включен[аоы]?)\b", RegexOptions.IgnoreCase))
+            {
+                enabled = true;
+                return true;
+            }
+            if (Regex.IsMatch(val, @"\b(disabled|отключен[аоы]?)\b", RegexOptions.IgnoreCase))
+            {
+                enabled = false;
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static bool AreTcpTimestampsEnabled()
     {
         try
         {
-            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"System\CurrentControlSet\Services\Tcpip\Parameters", true);
-            if (key != null)
+            var output = ExecuteCommand("netsh.exe", "interface tcp show global");
+            if (TryParseNetshTimestampsEnabled(output, out bool liveEnabled))
+                return liveEnabled;
+        }
+        catch { }
+
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"System\CurrentControlSet\Services\Tcpip\Parameters");
+            var val = key?.GetValue("Tcp1323Opts");
+            if (val != null)
             {
-                var val = key.GetValue("Tcp1323Opts");
-                if (val == null || Convert.ToInt32(val) != 1)
+                int opts = Convert.ToInt32(val);
+                return (opts & 2) != 0;
+            }
+        }
+        catch { }
+
+        return false;
+    }
+
+    public static void EnableTcpTimestamps()
+    {
+        bool liveEnabled = false;
+        try
+        {
+            var statusOutput = ExecuteCommand("netsh.exe", "interface tcp show global");
+            if (TryParseNetshTimestampsEnabled(statusOutput, out bool parsed))
+                liveEnabled = parsed;
+        }
+        catch { }
+
+        // Windows Tcp1323Opts is a bitmask: bit 0 (1) = Window Scaling, bit 1 (2) = Timestamps, 3 = both.
+        // Repair existing registry entries where bit 1 was cleared (e.g. legacy value 1 from older builds).
+        bool registryRepaired = false;
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"System\CurrentControlSet\Services\Tcpip\Parameters", true);
+            var rawVal = key?.GetValue("Tcp1323Opts");
+            if (key != null && rawVal != null)
+            {
+                int opts = Convert.ToInt32(rawVal);
+                if ((opts & 2) == 0)
                 {
-                    key.SetValue("Tcp1323Opts", 1, Microsoft.Win32.RegistryValueKind.DWord);
-                    Log("[SERVICE] TCP Timestamps включены в реестре (Tcp1323Opts = 1).");
+                    int fixedOpts = (opts & 1) | 2;
+                    key.SetValue("Tcp1323Opts", fixedOpts, Microsoft.Win32.RegistryValueKind.DWord);
+                    registryRepaired = true;
+                    Log($"[SERVICE] Исправлен Tcp1323Opts в реестре ({opts} -> {fixedOpts}) для включения RFC 1323 Timestamps.");
                 }
             }
         }
         catch (Exception ex)
         {
-            Log($"[SERVICE WARNING] Ошибка записи TCP Timestamps в реестр: {ex.Message}");
-            RunElevated("netsh.exe", "interface tcp set global timestamps=enabled");
+            Log($"[SERVICE WARNING] Не удалось проверить/обновить Tcp1323Opts в реестре: {ex.Message}");
+        }
+
+        if (liveEnabled && !registryRepaired)
+            return;
+
+        try
+        {
+            var res = ExecuteCommand("netsh.exe", "interface tcp set global timestamps=enabled");
+            var verifyOutput = ExecuteCommand("netsh.exe", "interface tcp show global");
+            if (TryParseNetshTimestampsEnabled(verifyOutput, out bool nowEnabled) && nowEnabled)
+            {
+                Log("[SERVICE] TCP Timestamps включены (netsh interface tcp set global timestamps=enabled).");
+            }
+            else
+            {
+                Log($"[SERVICE WARNING] Не удалось подтвердить включение TCP Timestamps (netsh): {res.Trim()}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"[SERVICE WARNING] Ошибка включения TCP Timestamps через netsh: {ex.Message}");
         }
     }
 
@@ -488,7 +985,7 @@ public static class ZapretService
         {
             Timeout = timeout
         };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretMirrlyGUI/2.1.4");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretMirrlyGUI/2.1.5");
         return client;
     }
 
@@ -622,6 +1119,11 @@ public static class ZapretService
     }
 
     public static ListApplyResult ApplyListChangesToActiveBypass()
+        => ApplyConfigChangesToActiveBypass(rebuildServiceCommandLine: false, syncActiveFakes: false);
+
+    public static ListApplyResult ApplyConfigChangesToActiveBypass(
+        bool rebuildServiceCommandLine = false,
+        bool syncActiveFakes = false)
     {
         bool localRunning = IsRunning;
         bool serviceInstalled = IsServiceInstalled();
@@ -633,74 +1135,107 @@ public static class ZapretService
         bool localRestarted = false;
         string? error = null;
 
+        string freshGameFilterMode = PresetManager.GetGameFilterConfig().Mode;
+        string presetToRestart = !string.IsNullOrWhiteSpace(ActivePreset)
+            ? ActivePreset
+            : (!string.IsNullOrWhiteSpace(SettingsManager.Instance.LastSelectedPreset)
+                ? SettingsManager.Instance.LastSelectedPreset
+                : "general.bat");
+
         if (serviceInstalled)
         {
-            serviceSynced = ServiceStagingManager.SyncListsIfServiceInstalled(out var syncErr);
-            if (!serviceSynced)
+            if (rebuildServiceCommandLine && serviceRunning)
             {
-                error = syncErr ?? LocalizationService.T("Не удалось синхронизировать списки со службой.", "Failed to sync lists to service.");
-                Log($"[SERVICE ERROR] {error}");
-            }
-            else if (serviceRunning)
-            {
-                bool stopped = Win32ServiceManager.StopWin32Service("zapret");
-                if (!stopped)
-                {
-                    ExecuteCommand("sc.exe", "stop zapret");
-                }
+                string servicePreset = GetInstalledServiceStrategy() ?? presetToRestart;
+                var presetPath = Path.Combine(FindZapretRoot(), servicePreset);
+                if (!File.Exists(presetPath))
+                    servicePreset = presetToRestart;
 
-                for (int i = 0; i < 25; i++)
+                string installRes = InstallService(servicePreset, freshGameFilterMode);
+                bool stillRunning = IsServiceInstalled() &&
+                                    string.Equals(GetServiceStatus(), "RUNNING", StringComparison.OrdinalIgnoreCase);
+                serviceSynced = IsServiceInstalled();
+                serviceRestarted = stillRunning;
+                if (stillRunning)
                 {
-                    var st = GetServiceStatus();
-                    if (!string.Equals(st, "RUNNING", StringComparison.OrdinalIgnoreCase) &&
-                        !string.Equals(st, "STOP_PENDING", StringComparison.OrdinalIgnoreCase))
-                    {
-                        break;
-                    }
-                    System.Threading.Thread.Sleep(200);
-                }
-
-                bool started = Win32ServiceManager.StartWin32Service("zapret");
-                if (!started)
-                {
-                    var scRes = ExecuteCommand("sc.exe", "start zapret");
-                    started = !scRes.Contains("[ERROR]", StringComparison.OrdinalIgnoreCase) &&
-                              !scRes.Contains("FAILED", StringComparison.OrdinalIgnoreCase);
-                }
-
-                if (started)
-                {
-                    serviceRestarted = true;
-                    Log("[SERVICE] Списки синхронизированы, служба zapret перезапущена.");
+                    Log($"[SERVICE] Параметры обновлены, служба zapret переустановлена и перезапущена ({servicePreset}).");
                 }
                 else
                 {
-                    error = LocalizationService.T("Не удалось перезапустить службу zapret.", "Failed to restart zapret service.");
+                    error = installRes;
+                    Log($"[SERVICE ERROR] Не удалось применить новые параметры к службе zapret: {installRes}");
+                }
+            }
+            else
+            {
+                serviceSynced = ServiceStagingManager.SyncListsIfServiceInstalled(out var syncErr);
+                if (!serviceSynced)
+                {
+                    error = syncErr ?? LocalizationService.T("Не удалось синхронизировать списки со службой.", "Failed to sync lists to service.");
                     Log($"[SERVICE ERROR] {error}");
+                }
+                else if (syncActiveFakes)
+                {
+                    if (!ServiceStagingManager.SyncActiveFakeBinsIfServiceInstalled(out var fakeErr))
+                    {
+                        serviceSynced = false;
+                        error = fakeErr ?? LocalizationService.T("Не удалось синхронизировать активные UDP-фейки со службой.", "Failed to sync active UDP fakes to service.");
+                        Log($"[SERVICE ERROR] {error}");
+                    }
+                }
+
+                if (serviceSynced && serviceRunning)
+                {
+                    bool stopped = Win32ServiceManager.StopWin32Service("zapret");
+                    if (!stopped)
+                    {
+                        ExecuteCommand("sc.exe", "stop zapret");
+                    }
+
+                    for (int i = 0; i < 25; i++)
+                    {
+                        var st = GetServiceStatus();
+                        if (!string.Equals(st, "RUNNING", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(st, "STOP_PENDING", StringComparison.OrdinalIgnoreCase))
+                        {
+                            break;
+                        }
+                        System.Threading.Thread.Sleep(200);
+                    }
+
+                    bool started = Win32ServiceManager.StartWin32Service("zapret");
+                    if (!started)
+                    {
+                        var scRes = ExecuteCommand("sc.exe", "start zapret");
+                        started = !scRes.Contains("[ERROR]", StringComparison.OrdinalIgnoreCase) &&
+                                  !scRes.Contains("FAILED", StringComparison.OrdinalIgnoreCase);
+                    }
+
+                    if (started)
+                    {
+                        serviceRestarted = true;
+                        Log("[SERVICE] Файлы синхронизированы, служба zapret перезапущена.");
+                    }
+                    else
+                    {
+                        error = LocalizationService.T("Не удалось перезапустить службу zapret.", "Failed to restart zapret service.");
+                        Log($"[SERVICE ERROR] {error}");
+                    }
                 }
             }
         }
 
-        if (localRunning)
+        if (localRunning && !(rebuildServiceCommandLine && serviceRunning))
         {
-            string presetToRestart = !string.IsNullOrWhiteSpace(_activePreset)
-                ? _activePreset
-                : (!string.IsNullOrWhiteSpace(SettingsManager.Instance.LastSelectedPreset)
-                    ? SettingsManager.Instance.LastSelectedPreset
-                    : "general.bat");
-            string modeToRestart = !string.IsNullOrWhiteSpace(_activeGameFilterMode)
-                ? _activeGameFilterMode
-                : PresetManager.GetGameFilterConfig().Mode;
-
-            StartBypass(presetToRestart, modeToRestart);
+            StartBypass(presetToRestart, freshGameFilterMode);
             localRestarted = IsRunning;
             if (localRestarted)
             {
-                Log($"[SERVICE] Списки обновлены, процесс winws2.exe перезапущен ({presetToRestart}).");
+                Log($"[SERVICE] Параметры обновлены, процесс winws2.exe перезапущен ({presetToRestart}).");
             }
             else if (error == null)
             {
-                error = LocalizationService.T("Не удалось перезапустить winws2.exe после сохранения списков.", "Failed to restart winws2.exe after saving lists.");
+                error = LocalizationService.T("Не удалось перезапустить winws2.exe после применения изменений.", "Failed to restart winws2.exe after applying changes.");
             }
         }
 
@@ -805,7 +1340,7 @@ public static class ZapretService
             }
 
             var tempFile = Path.GetTempFileName();
-            await File.WriteAllLinesAsync(tempFile, cleanLines, Encoding.UTF8);
+            await File.WriteAllLinesAsync(tempFile, cleanLines, ListFileHelper.Utf8NoBom);
 
             var arguments = $"/c copy /y \"{tempFile}\" \"{hostsFile}\" & ipconfig /flushdns";
             var res = RunElevated("cmd.exe", arguments);
@@ -854,13 +1389,13 @@ public static class ZapretService
 
             try
             {
-                await File.WriteAllTextAsync(hostsFile, newHostsContent, Encoding.UTF8);
+                await File.WriteAllTextAsync(hostsFile, newHostsContent, ListFileHelper.Utf8NoBom);
                 ExecuteCommand("ipconfig.exe", "/flushdns");
             }
             catch (UnauthorizedAccessException)
             {
                 var tempFile = Path.GetTempFileName();
-                await File.WriteAllTextAsync(tempFile, newHostsContent, Encoding.UTF8);
+                await File.WriteAllTextAsync(tempFile, newHostsContent, ListFileHelper.Utf8NoBom);
                 var arguments = $"/c copy /y \"{tempFile}\" \"{hostsFile}\" & ipconfig /flushdns";
                 RunElevated("cmd.exe", arguments);
                 try { File.Delete(tempFile); } catch { }

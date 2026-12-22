@@ -343,16 +343,32 @@ public sealed partial class SettingsPage : Page
     private void ApplyFakesBtn_Click(object sender, RoutedEventArgs e)
     {
         bool ok1 = true, ok2 = true;
+        bool anySelected = false;
         if (DiscordFakeComboBox.SelectedItem is string dFake)
+        {
+            anySelected = true;
             ok1 = PresetManager.ReplaceActiveFake(isDiscordUdp: true, dFake);
+        }
         if (GameFakeComboBox.SelectedItem is string gFake)
+        {
+            anySelected = true;
             ok2 = PresetManager.ReplaceActiveFake(isDiscordUdp: false, gFake);
+        }
+
+        if (anySelected && ok1 && ok2)
+        {
+            _ = Task.Run(() =>
+            {
+                ZapretService.ApplyConfigChangesToActiveBypass(rebuildServiceCommandLine: false, syncActiveFakes: true);
+                DispatcherQueue.TryEnqueue(UpdateServiceStatusInSettings);
+            });
+        }
 
         AnimationHelper.ShowInlineBannerAsync(
             SettingsInlineBanner,
             SettingsInlineLabel,
             (ok1 && ok2)
-                ? LocalizationService.T("Активные UDP-фейки обновлены", "Active UDP fakes updated")
+                ? LocalizationService.T("Активные UDP-фейки обновлены и применены", "Active UDP fakes updated and applied")
                 : LocalizationService.T("Ошибка замены UDP-фейков", "Failed to replace UDP fakes"),
             isError: !(ok1 && ok2));
     }
@@ -729,14 +745,23 @@ public sealed partial class SettingsPage : Page
                 return;
             }
 
+            var prevGameFilter = PresetManager.GetGameFilterConfig();
+            string prevYoutubeWs = PresetManager.GetYoutubeWsMode();
+            string prevBindInterface = SettingsManager.Instance.BindInterface ?? "default";
+
             string effectiveTcp = string.IsNullOrEmpty(rawTcp) ? "1024-65535" : rawTcp;
             string effectiveUdp = string.IsNullOrEmpty(rawUdp) ? "1024-65535" : rawUdp;
-            PresetManager.SaveGameFilterConfig(new GameFilterConfig(gfMode, effectiveTcp, effectiveUdp));
+            var newGameFilter = new GameFilterConfig(gfMode, effectiveTcp, effectiveUdp);
+            PresetManager.SaveGameFilterConfig(newGameFilter);
             SettingsManager.Instance.GameFilterCustomTcpPorts = rawTcp;
             SettingsManager.Instance.GameFilterCustomUdpPorts = rawUdp;
 
+            string newYoutubeWs = prevYoutubeWs;
             if (YoutubeWsComboBox.SelectedItem is ComboBoxItem ytItem && ytItem.Tag is string ytMode)
+            {
+                newYoutubeWs = ytMode;
                 PresetManager.SaveYoutubeWsMode(ytMode);
+            }
 
             string prevIpsetStatus = PresetManager.GetIpsetStatus();
             bool prevAutoHostlist = SettingsManager.Instance.AutoHostlist;
@@ -752,7 +777,7 @@ public sealed partial class SettingsPage : Page
             if (AutoUpdateToggle.IsOn)
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(updateCheckFile)!);
-                File.WriteAllText(updateCheckFile, "enabled");
+                File.WriteAllText(updateCheckFile, "enabled", ListFileHelper.Utf8NoBom);
             }
             else if (File.Exists(updateCheckFile))
             {
@@ -767,8 +792,8 @@ public sealed partial class SettingsPage : Page
             SettingsManager.Instance.AutoUpdateDatabase = AutoUpdateDatabaseToggle.IsOn;
 
             SettingsManager.Instance.AutoHostlist = AutoHostlistToggle.IsOn;
-            SettingsManager.Instance.BindInterface = BindInterfaceComboBox.SelectedItem as string ?? "default";
-            SettingsManager.Instance.IpProtocolMode = "both";
+            string newBindInterface = BindInterfaceComboBox.SelectedItem as string ?? "default";
+            SettingsManager.Instance.BindInterface = newBindInterface;
 
             SettingsManager.Instance.UseAutoPaths = AutoPathsToggle.IsOn;
             SettingsManager.Instance.CustomZapretRoot = CustomZapretRootTextBox.Text.Trim();
@@ -817,10 +842,20 @@ public sealed partial class SettingsPage : Page
                                 !string.Equals(prevListsPath, SettingsManager.Instance.CustomListsPath, StringComparison.OrdinalIgnoreCase);
             bool ipsetChanged = !string.Equals(prevIpsetStatus, targetIpset, StringComparison.OrdinalIgnoreCase);
             bool autoHostlistChanged = prevAutoHostlist != SettingsManager.Instance.AutoHostlist;
+            bool ytWsChanged = !string.Equals(prevYoutubeWs, newYoutubeWs, StringComparison.OrdinalIgnoreCase);
+            bool gameFilterChanged = !string.Equals(prevGameFilter.Mode, newGameFilter.Mode, StringComparison.OrdinalIgnoreCase) ||
+                                     !string.Equals(prevGameFilter.TcpRange, newGameFilter.TcpRange, StringComparison.OrdinalIgnoreCase) ||
+                                     !string.Equals(prevGameFilter.UdpRange, newGameFilter.UdpRange, StringComparison.OrdinalIgnoreCase);
+            bool bindInterfaceChanged = !string.Equals(prevBindInterface, newBindInterface, StringComparison.OrdinalIgnoreCase);
+            bool cliConfigChanged = autoHostlistChanged || ytWsChanged || gameFilterChanged || bindInterfaceChanged;
 
-            if (pathsChanged || ipsetChanged || autoHostlistChanged)
+            if (pathsChanged || ipsetChanged || cliConfigChanged)
             {
-                _ = Task.Run(() => ZapretService.ApplyListChangesToActiveBypass());
+                _ = Task.Run(() =>
+                {
+                    ZapretService.ApplyConfigChangesToActiveBypass(rebuildServiceCommandLine: cliConfigChanged);
+                    DispatcherQueue.TryEnqueue(UpdateServiceStatusInSettings);
+                });
                 if (pathsChanged || ipsetChanged)
                     AssetsExtractor.NotifyListsUpdatedExternally();
             }

@@ -8,7 +8,7 @@ namespace ZapretMirrlyGUI.Services;
 public static class NetworkMonitorService
 {
     private static Timer? _debounceTimer;
-    private static bool _isMonitoring = false;
+    private static volatile bool _isMonitoring = false;
     private static readonly object _lockObj = new();
 
     public static event Action<string>? OnNetworkConnecting;
@@ -64,6 +64,9 @@ public static class NetworkMonitorService
 
     private static async void OnDebouncedNetworkChange(object? state)
     {
+        if (!_isMonitoring || ZapretService.IsShuttingDown)
+            return;
+
         bool dpiWasRunning = ZapretService.IsRunning;
         bool tgWasRunning = TgWsProxyService.IsRunning;
 
@@ -83,14 +86,21 @@ public static class NetworkMonitorService
                 var gf = PresetManager.GetGameFilterConfig();
                 ZapretService.StopBypass();
                 await Task.Delay(400);
+                if (!_isMonitoring || ZapretService.IsShuttingDown)
+                    return;
                 ZapretService.StartBypass(activePreset, gf.Mode);
             }
 
             if (tgWasRunning)
             {
+                if (!_isMonitoring || ZapretService.IsShuttingDown)
+                    return;
                 // mirrlyengine supports in-place network handover without restarting the listener.
                 TgWsProxyService.NotifyNetworkChanged();
             }
+
+            if (!_isMonitoring || ZapretService.IsShuttingDown)
+                return;
 
             string dpiPingText = "";
             bool dpiSuccess = false;

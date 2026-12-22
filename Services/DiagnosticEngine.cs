@@ -103,7 +103,7 @@ public static class DiagnosticEngine
         {
             Log(progress, $"[WARN] IPSet находится в режиме '{originalIpset}'. Временно переключаем в 'any' для точного DPI-теста...");
             SwitchIpsetToAny(listsDir);
-            File.WriteAllText(ipsetFlagFile, "", Encoding.UTF8);
+            File.WriteAllText(ipsetFlagFile, "", ListFileHelper.Utf8NoBom);
             ipsetSwitched = true;
         }
 
@@ -255,8 +255,10 @@ public static class DiagnosticEngine
                             @"Could not resolve host|certificate|SSL certificate problem|self[- ]?signed|certificate verify failed|unable to get local issuer certificate",
                             RegexOptions.IgnoreCase);
 
-                        bool unsupported = (exit == 35) || Regex.IsMatch(errStr,
-                            @"does not support|not supported|protocol\s+'?.+'?\s+not\s+supported|unsupported protocol|TLS.*not supported|Unrecognized option|Unknown option|unsupported option|unsupported feature|schannel",
+                        // Only treat explicit unsupported protocol/option messages as UNSUP.
+                        // Bare curl exit 35 or "schannel" also happens on DPI TCP resets and failed TLS handshakes.
+                        bool unsupported = Regex.IsMatch(errStr,
+                            @"does not support|not supported|protocol\s+'?.+'?\s+not\s+supported|unsupported protocol|TLS.*not supported|Unrecognized option|Unknown option|unsupported option|unsupported feature",
                             RegexOptions.IgnoreCase);
 
                         lock (httpParts)
@@ -336,7 +338,7 @@ public static class DiagnosticEngine
         {
             using var handler = new HttpClientHandler { UseProxy = false };
             using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(Math.Max(5, timeoutSec)) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretMirrlyGUI/2.1.4");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretMirrlyGUI/2.1.5");
             var json = await client.GetStringAsync(suiteUrl, ct);
             using var doc = JsonDocument.Parse(json);
             if (doc.RootElement.ValueKind == JsonValueKind.Array)
@@ -437,8 +439,8 @@ public static class DiagnosticEngine
                         var (outStr, errStr, exit) = await RunCurlAsync(curlPath, argsList.ToArray(), ct);
                         ParseDpiOutput(outStr, errStr, exit, out string code, out long upBytes, out long downBytes, out double time);
 
-                        bool unsupported = code == "UNSUP" || exit == 35 || Regex.IsMatch(errStr,
-                            @"not supported|does not support|protocol\s+'.+'\s+not\s+supported|unsupported protocol|TLS.*not supported|Unrecognized option|Unknown option|unsupported option|unsupported feature|schannel|SSL",
+                        bool unsupported = code == "UNSUP" || Regex.IsMatch(errStr,
+                            @"not supported|does not support|protocol\s+'.+'\s+not\s+supported|unsupported protocol|TLS.*not supported|Unrecognized option|Unknown option|unsupported option|unsupported feature",
                             RegexOptions.IgnoreCase);
 
                         string status;
@@ -512,8 +514,8 @@ public static class DiagnosticEngine
             long.TryParse(m.Groups["down"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out downBytes);
             double.TryParse(m.Groups["time"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out time);
         }
-        else if (exit == 35 ||
-                 errorText.Contains("not supported", StringComparison.OrdinalIgnoreCase) ||
+        else if (errorText.Contains("not supported", StringComparison.OrdinalIgnoreCase) ||
+                 errorText.Contains("does not support", StringComparison.OrdinalIgnoreCase) ||
                  errorText.Contains("unsupported", StringComparison.OrdinalIgnoreCase))
         {
             code = "UNSUP";
@@ -714,7 +716,7 @@ public static class DiagnosticEngine
 
             var lines = new List<string>
             {
-                "=== ZAPRET TEST REPORT (ZapretMirrlyGUI v2.1.4) ===",
+                "=== ZAPRET TEST REPORT (ZapretMirrlyGUI v2.1.5) ===",
                 $"Zapret     : {ZapretService.GetLocalZapretVersion()}",
                 $"Started    : {startedAt.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture)}",
                 $"Test type  : {options.TestType}",

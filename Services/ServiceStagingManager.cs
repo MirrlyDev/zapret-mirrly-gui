@@ -218,22 +218,7 @@ public static class ServiceStagingManager
 
             // 2. Carry over active fake .bin selections only if SHA-256 matches embedded zapret.zip .bin assets
             var (_, allowedFakeBinHashes) = ComputeEmbeddedManifestHashes();
-            var localBinDir = Path.Combine(ZapretService.FindZapretRoot(), "bin");
-            foreach (var activeBin in new[] { "ACTIVE_DISCORD_UDP.bin", "ACTIVE_GAME_UDP.bin" })
-            {
-                var srcBin = Path.Combine(localBinDir, activeBin);
-                if (!File.Exists(srcBin)) continue;
-                if ((File.GetAttributes(srcBin) & FileAttributes.ReparsePoint) != 0) continue;
-
-                string srcHash = ComputeFileSha256(srcBin);
-                if (allowedFakeBinHashes.Contains(srcHash))
-                {
-                    var destBin = Path.Combine(binDir, activeBin);
-                    AssertNotReparsePoint(destBin);
-                    File.Copy(srcBin, destBin, overwrite: true);
-                    ApplyHardenedFileAcl(destBin);
-                }
-            }
+            CopyVerifiedActiveFakeBinsInternal(binDir, allowedFakeBinHashes);
 
             // 3. Copy domain/ipset text lists into hardened lists/ directory
             CopyVerifiedListsInternal(listsDir);
@@ -343,6 +328,50 @@ public static class ServiceStagingManager
         }
     }
 
+    public static bool SyncActiveFakeBinsIfServiceInstalled(out string? error)
+    {
+        error = null;
+        try
+        {
+            if (!ZapretService.IsServiceInstalled()) return true;
+            if (!Directory.Exists(ServiceRoot)) return true;
+
+            var binDir = Path.Combine(ServiceRoot, "bin");
+            AssertNotReparsePoint(BaseDir);
+            AssertNotReparsePoint(ServiceRoot);
+            AssertNotReparsePoint(binDir);
+
+            var (_, allowedFakeBinHashes) = ComputeEmbeddedManifestHashes();
+            CopyVerifiedActiveFakeBinsInternal(binDir, allowedFakeBinHashes);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    private static void CopyVerifiedActiveFakeBinsInternal(string targetBinDir, HashSet<string> allowedFakeBinHashes)
+    {
+        var localBinDir = Path.Combine(ZapretService.FindZapretRoot(), "bin");
+        foreach (var activeBin in new[] { "ACTIVE_DISCORD_UDP.bin", "ACTIVE_GAME_UDP.bin" })
+        {
+            var srcBin = Path.Combine(localBinDir, activeBin);
+            if (!File.Exists(srcBin)) continue;
+            if ((File.GetAttributes(srcBin) & FileAttributes.ReparsePoint) != 0) continue;
+
+            string srcHash = ComputeFileSha256(srcBin);
+            if (allowedFakeBinHashes.Contains(srcHash))
+            {
+                var destBin = Path.Combine(targetBinDir, activeBin);
+                AssertNotReparsePoint(destBin);
+                File.Copy(srcBin, destBin, overwrite: true);
+                ApplyHardenedFileAcl(destBin);
+            }
+        }
+    }
+
     public static void CleanupServiceDirectory()
     {
         try
@@ -382,7 +411,7 @@ public static class ServiceStagingManager
             AssertNotReparsePoint(autoHostList);
             if (!File.Exists(autoHostList))
             {
-                File.WriteAllText(autoHostList, "");
+                File.WriteAllText(autoHostList, "", ListFileHelper.Utf8NoBom);
             }
             ApplyHardenedFileAcl(autoHostList);
         }

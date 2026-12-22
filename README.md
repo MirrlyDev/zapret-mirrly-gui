@@ -15,7 +15,7 @@
 [![Zapret Engine](https://img.shields.io/badge/zapret2-Flowseal_v2.0.0-1E293B?logo=github&logoColor=F5A623)](https://github.com/Flowseal/zapret-discord-youtube)
 [![mirrlyengine](https://img.shields.io/badge/Proxy-Mirrlyengine_V6_(Rust)-1E293B?logo=rust&logoColor=DEA584)](https://github.com/MirrlyDev/mirrlyengine)
 <br/>
-[![Version](https://img.shields.io/badge/Релиз-v2.1.4-1E293B?logo=github&logoColor=00E676)](https://github.com/MirrlyDev/zapret-mirrly-gui/releases)
+[![Version](https://img.shields.io/badge/Релиз-v2.1.5-1E293B?logo=github&logoColor=00E676)](https://github.com/MirrlyDev/zapret-mirrly-gui/releases)
 [![Language](https://img.shields.io/badge/Язык-RU_%7C_EN-1E293B?logo=translate&logoColor=26A5E4)](Services/LocalizationService.cs)
 [![Genesis](https://img.shields.io/badge/Генезис-20.07.2026-1E293B?logo=git&logoColor=00E676)](CHANGELOG.md)
 [![Downloads](https://img.shields.io/github/downloads/MirrlyDev/zapret-mirrly-gui/total?color=1E293B&logo=github&logoColor=0088CC)](https://github.com/MirrlyDev/zapret-mirrly-gui/releases)
@@ -245,7 +245,7 @@ flowchart TD
 * **Удалённые обновления списков:** обновление `.service/ipset-service.txt` и `.service/hosts` привязано к неизменяемому commit SHA с обязательной проверкой `SHA-256` и валидацией содержимого.
 
 ### Диагностика окружения и стратегий
-* **16 проверок системы Flowseal v2.0.0:** проверка путей (кириллица, OneDrive), `winws2.exe`, `WinDivert64.sys`, службы `BFE`, системного прокси, `TCP Timestamps`, конфликтов (`AdGuard`, `Killer`, `Intel Connectivity`, `Check Point`, `SmartByte`), служб VPN, DoH, записей `hosts` и зависших драйверов, плюс очистка кэша Discord (`Stable`, `PTB`, `Canary`, `Development`).
+* **Системная диагностика Flowseal v2.0.0 и DNS:** проверка путей (кириллица, OneDrive), `winws2.exe`, `WinDivert64.sys`, службы `BFE`, системного прокси, `TCP Timestamps`, конфликтов (`AdGuard`, `Killer`, `Intel Connectivity`, `Check Point`, `SmartByte`), служб VPN, DoH, подмены `UDP/53` (`NXDOMAIN` + контрольный `TCP/53` + HTTP/2 DoH для `Quad9`/`Google`/`Cloudflare` и настройка системного DoH в Windows 11), записей `hosts` и зависших драйверов, плюс очистка кэша Discord (`Stable`, `PTB`, `Canary`, `Development`).
 * **Тестирование стратегий:** прогон пресетов с изоляцией от локального и системного прокси (`curl -q --noproxy *`), строгая проверка TLS-сертификатов, режим `DPI Checker (TCP 16-20)` и сохранение отчётов в `zapret/utils/test results/`.
 
 ---
@@ -268,7 +268,7 @@ flowchart TD
 
 <div align="center">
 
-<img src="docs/assets/release_v2_collage.png" alt="Обзор интерфейса Zapret Mirrly GUI v2" width="940" />
+<img src="docs/assets/release_v2.1.5_collage.png" alt="Обзор интерфейса Zapret Mirrly GUI v2.1.5" width="940" />
 
 <br/><br/>
 

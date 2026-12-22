@@ -816,6 +816,8 @@ public sealed partial class DiagnosticsPage : Page
         RunSystemDiagnosticsBtn.IsEnabled = false;
         FixSystemConflictsBtn.IsEnabled = false;
         ClearDiscordCacheBtn.IsEnabled = false;
+        EnableWindowsDohBtn.IsEnabled = false;
+        ResetDnsDhcpBtn.IsEnabled = false;
         SysDiagProgressRing.IsActive = true;
         SysDiagProgressRing.Visibility = Visibility.Visible;
         SystemDiagnosticsLogTextBox.Text = LocalizationService.T("Запуск системной диагностики Flowseal v2.0...\n", "Running Flowseal v2.0 system diagnostics...\n");
@@ -874,6 +876,8 @@ public sealed partial class DiagnosticsPage : Page
             RunSystemDiagnosticsBtn.IsEnabled = true;
             FixSystemConflictsBtn.IsEnabled = true;
             ClearDiscordCacheBtn.IsEnabled = true;
+            EnableWindowsDohBtn.IsEnabled = true;
+            ResetDnsDhcpBtn.IsEnabled = true;
         }
     }
 
@@ -912,5 +916,62 @@ public sealed partial class DiagnosticsPage : Page
         var logs = await SystemDiagnosticsService.ClearAllDiscordCachesAsync();
         SystemDiagnosticsLogTextBox.Text += string.Join(Environment.NewLine, logs) + "\n";
         ClearDiscordCacheBtn.IsEnabled = true;
+    }
+
+    private void SetDohButtonsEnabled(bool enabled)
+    {
+        EnableWindowsDohBtn.IsEnabled = enabled;
+        ResetDnsDhcpBtn.IsEnabled = enabled;
+        DohProviderComboBox.IsEnabled = enabled;
+        RunSystemDiagnosticsBtn.IsEnabled = enabled;
+    }
+
+    private async void EnableWindowsDohBtn_Click(object sender, RoutedEventArgs e)
+    {
+        string providerId = (DohProviderComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "quad9";
+        var provider = DnsProbeService.GetProvider(providerId);
+
+        SetDohButtonsEnabled(false);
+        SystemDiagnosticsLogTextBox.Text += LocalizationService.T(
+            $"\nНастройка системного DoH ({provider.DisplayName})...\n",
+            $"\nConfiguring system DoH ({provider.DisplayName})...\n");
+
+        try
+        {
+            var result = await DnsProbeService.EnableWindowsDohAsync(providerId);
+            SystemDiagnosticsLogTextBox.Text += string.Join(Environment.NewLine, result.Logs) + "\n";
+            if (result.RequiresWindows11)
+            {
+                SystemDiagnosticsLogTextBox.Text += LocalizationService.T(
+                    $"[INFO] Для браузера: Chrome/Edge -> chrome://settings/security, Firefox -> about:preferences#privacy -> {provider.TemplateUrl}\n",
+                    $"[INFO] Browser setup: Chrome/Edge -> chrome://settings/security, Firefox -> about:preferences#privacy -> {provider.TemplateUrl}\n");
+            }
+            SystemDiagSummaryText.Text = result.Summary;
+            AccessibilityService.Announce(SystemDiagSummaryText, result.Summary);
+        }
+        finally
+        {
+            SetDohButtonsEnabled(true);
+        }
+    }
+
+    private async void ResetDnsDhcpBtn_Click(object sender, RoutedEventArgs e)
+    {
+        SetDohButtonsEnabled(false);
+        SystemDiagnosticsLogTextBox.Text += LocalizationService.T(
+            "\nСброс IPv4 DNS на автоматический режим (DHCP)...\n",
+            "\nResetting IPv4 DNS to automatic (DHCP)...\n");
+
+        try
+        {
+            var result = await DnsProbeService.ResetDnsToDhcpAsync();
+            SystemDiagnosticsLogTextBox.Text += string.Join(Environment.NewLine, result.Logs) + "\n";
+            SystemDiagSummaryText.Text = result.Summary;
+            AccessibilityService.Announce(SystemDiagSummaryText, result.Summary);
+        }
+        finally
+        {
+            SetDohButtonsEnabled(true);
+        }
     }
 }

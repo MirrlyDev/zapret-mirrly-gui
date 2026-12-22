@@ -18,6 +18,7 @@ public sealed partial class TrayWindow : Window
     private readonly DispatcherTimer _autoPingTimer;
     private bool _isPingMeasuring = false;
     private bool _isBusy = false;
+    private bool _isShuttingDown = false;
     private bool _isFlyoutOpen = false;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -230,6 +231,7 @@ public sealed partial class TrayWindow : Window
 
     private void UpdateUiState()
     {
+        if (_isShuttingDown) return;
         bool isZapretRunning = ZapretService.IsRunning;
         bool isTgRunning = TgWsProxyService.IsRunning;
 
@@ -386,24 +388,58 @@ public sealed partial class TrayWindow : Window
             _mainWindow.ShowUpdateModal(result);
     }
 
-    private void PowerButton_Click(object sender, RoutedEventArgs e)
+    public void PrepareForShutdown()
     {
-        if (ZapretService.IsRunning)
+        _isShuttingDown = true;
+        _autoPingTimer.Stop();
+        ZapretService.OnStatusChanged -= ZapretService_OnStatusChanged;
+        TgWsProxyService.OnStatusChanged -= TgWsProxyService_OnStatusChanged;
+        try { AppWindow.Hide(); } catch { }
+    }
+
+    private async void PowerButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isBusy || _isShuttingDown) return;
+        _isBusy = true;
+        PowerButton.IsEnabled = false;
+        try
         {
-            ZapretService.StopBypass();
+            if (ZapretService.IsRunning)
+            {
+                TrayDpiStateText.Text = LocalizationService.T("Остановка WinDivert...", "Stopping WinDivert...");
+                await Task.Run(() => ZapretService.StopBypass(
+                    unloadWinDivert: true,
+                    onProgress: msg => DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (!_isShuttingDown)
+                            TrayDpiStateText.Text = msg;
+                    })));
+            }
+            else
+            {
+                var activePreset = string.IsNullOrEmpty(SettingsManager.Instance.LastSelectedPreset)
+                    ? "general.bat"
+                    : SettingsManager.Instance.LastSelectedPreset;
+                TrayDpiStateText.Text = LocalizationService.T("Запуск...", "Starting...");
+                await Task.Run(() => ZapretService.StartBypass(activePreset, PresetManager.GetGameFilterConfig().Mode));
+            }
         }
-        else
+        catch (Exception ex)
         {
-            var activePreset = string.IsNullOrEmpty(SettingsManager.Instance.LastSelectedPreset)
-                ? "general.bat"
-                : SettingsManager.Instance.LastSelectedPreset;
-            ZapretService.StartBypass(activePreset, PresetManager.GetGameFilterConfig().Mode);
+            App.LogCrash("TrayWindow.PowerButton_Click", ex);
+        }
+        finally
+        {
+            PowerButton.IsEnabled = true;
+            _isBusy = false;
+            if (!_isShuttingDown)
+                UpdateUiState();
         }
     }
 
     private async void TgPowerButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
+        if (_isBusy || _isShuttingDown) return;
         _isBusy = true;
         try
         {
@@ -420,20 +456,26 @@ public sealed partial class TrayWindow : Window
 
     private void OpenFullAppButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isShuttingDown) return;
         _mainWindow.RestoreWindowPublic();
         AppWindow.Hide();
     }
 
     private void ExitAppButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isShuttingDown) return;
+        _isShuttingDown = true;
+        _autoPingTimer.Stop();
         AppWindow.Hide();
         _mainWindow.ExitAppPublic();
     }
 
     private async void ToggleAllButton_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
+        if (_isBusy || _isShuttingDown) return;
         _isBusy = true;
+        ToggleAllButton.IsEnabled = false;
+        MenuToggleAllButton.IsEnabled = false;
         try
         {
             bool isZapretRunning = ZapretService.IsRunning;
@@ -441,7 +483,17 @@ public sealed partial class TrayWindow : Window
 
             if (isZapretRunning || isTgRunning)
             {
-                if (isZapretRunning) ZapretService.StopBypass();
+                if (isZapretRunning)
+                {
+                    TrayDpiStateText.Text = LocalizationService.T("Остановка WinDivert...", "Stopping WinDivert...");
+                    await Task.Run(() => ZapretService.StopBypass(
+                        unloadWinDivert: true,
+                        onProgress: msg => DispatcherQueue.TryEnqueue(() =>
+                        {
+                            if (!_isShuttingDown)
+                                TrayDpiStateText.Text = msg;
+                        })));
+                }
                 if (isTgRunning) await TgWsProxyService.StopProxyAsync();
             }
             else
@@ -449,16 +501,24 @@ public sealed partial class TrayWindow : Window
                 var activePreset = string.IsNullOrEmpty(SettingsManager.Instance.LastSelectedPreset)
                     ? "general.bat"
                     : SettingsManager.Instance.LastSelectedPreset;
-                ZapretService.StartBypass(activePreset, PresetManager.GetGameFilterConfig().Mode);
+                await Task.Run(() => ZapretService.StartBypass(activePreset, PresetManager.GetGameFilterConfig().Mode));
                 await TgWsProxyService.StartProxyAsync();
             }
 
             if (MenuPanel.Visibility == Visibility.Visible)
                 AppWindow.Hide();
         }
+        catch (Exception ex)
+        {
+            App.LogCrash("TrayWindow.ToggleAllButton_Click", ex);
+        }
         finally
         {
+            ToggleAllButton.IsEnabled = true;
+            MenuToggleAllButton.IsEnabled = true;
             _isBusy = false;
+            if (!_isShuttingDown)
+                UpdateUiState();
         }
     }
 

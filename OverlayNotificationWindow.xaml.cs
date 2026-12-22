@@ -75,6 +75,7 @@ public sealed partial class OverlayNotificationWindow : Window
 
     private static OverlayNotificationWindow? _instance;
     private static long _toastSequence;
+    private static bool _isShuttingDown;
     private readonly DispatcherTimer _hideTimer;
     private bool _isHiding = false;
     private readonly SUBCLASSPROC _subclassCallback;
@@ -174,6 +175,7 @@ public sealed partial class OverlayNotificationWindow : Window
 
     public static async void ShowHotKeyToast(bool dpiRunning, bool tgRunning)
     {
+        if (_isShuttingDown) return;
         try
         {
             long seq = Interlocked.Increment(ref _toastSequence);
@@ -195,7 +197,7 @@ public sealed partial class OverlayNotificationWindow : Window
             else if (tgTask != null)
                 await tgTask;
 
-            if (Volatile.Read(ref _toastSequence) != seq)
+            if (_isShuttingDown || Volatile.Read(ref _toastSequence) != seq)
                 return;
 
             string msUnit = LocalizationService.T("мс", "ms");
@@ -225,6 +227,7 @@ public sealed partial class OverlayNotificationWindow : Window
 
     public static void ShowConnectingToast(string message = "Переподключение...")
     {
+        if (_isShuttingDown) return;
         try
         {
             Interlocked.Increment(ref _toastSequence);
@@ -240,6 +243,7 @@ public sealed partial class OverlayNotificationWindow : Window
 
     public static void ShowNetworkToast(bool dpiSuccess, bool tgSuccess, string dpiPingText = "", string tgPingText = "")
     {
+        if (_isShuttingDown) return;
         try
         {
             Interlocked.Increment(ref _toastSequence);
@@ -253,9 +257,43 @@ public sealed partial class OverlayNotificationWindow : Window
         }
     }
 
+    public static void ShowShutdownToast(string title, string detail, bool isComplete)
+    {
+        try
+        {
+            _isShuttingDown = true;
+            Interlocked.Increment(ref _toastSequence);
+            _instance ??= new OverlayNotificationWindow();
+            _instance.ApplyThemeInternal();
+            _instance.DisplayShutdown(title, detail, isComplete);
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("OverlayNotificationWindow.ShowShutdownToast", ex);
+        }
+    }
+
+    public static void CloseToastWindow()
+    {
+        try
+        {
+            _isShuttingDown = false;
+            var instance = _instance;
+            _instance = null;
+            if (instance != null)
+            {
+                instance._hideTimer.Stop();
+                instance.Close();
+            }
+        }
+        catch { }
+    }
+
     private void DisplayConnecting()
     {
         StatusPanel.Visibility = Visibility.Collapsed;
+        ShutdownPanel.Visibility = Visibility.Collapsed;
+        ShutdownRing.IsActive = false;
         ConnectingPanel.Visibility = Visibility.Visible;
         ConnectingRing.IsActive = true;
         SetWindowPositionAndShow(48, 48);
@@ -269,6 +307,8 @@ public sealed partial class OverlayNotificationWindow : Window
         StatusPanel.Visibility = Visibility.Visible;
         ConnectingPanel.Visibility = Visibility.Collapsed;
         ConnectingRing.IsActive = false;
+        ShutdownPanel.Visibility = Visibility.Collapsed;
+        ShutdownRing.IsActive = false;
 
         DpiIconPath.Fill = dpiActive ? okBrush : offBrush;
         DpiPingText.Text = dpiActive ? (string.IsNullOrEmpty(dpiPingText) ? "--" : dpiPingText) : "--";
@@ -283,6 +323,81 @@ public sealed partial class OverlayNotificationWindow : Window
         double dipHeight = Math.Max(46, Math.Ceiling(StatusPanel.DesiredSize.Height) + 4);
 
         SetWindowPositionAndShow(dipWidth, dipHeight);
+    }
+
+    private void DisplayShutdown(string title, string detail, bool isComplete)
+    {
+        bool alreadyShowingShutdown = ShutdownPanel.Visibility == Visibility.Visible;
+
+        StatusPanel.Visibility = Visibility.Collapsed;
+        ConnectingPanel.Visibility = Visibility.Collapsed;
+        ConnectingRing.IsActive = false;
+        ShutdownPanel.Visibility = Visibility.Visible;
+
+        ShutdownTitleText.Text = title;
+        ShutdownDetailText.Text = detail;
+        ShutdownDetailText.Visibility = string.IsNullOrWhiteSpace(detail) ? Visibility.Collapsed : Visibility.Visible;
+
+        if (isComplete)
+        {
+            ShutdownRing.IsActive = false;
+            ShutdownRing.Visibility = Visibility.Collapsed;
+            ShutdownCompleteIcon.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            ShutdownCompleteIcon.Visibility = Visibility.Collapsed;
+            ShutdownRing.Visibility = Visibility.Visible;
+            ShutdownRing.IsActive = true;
+        }
+
+        ShutdownPanel.Measure(new Windows.Foundation.Size(320, 140));
+        double dipWidth = Math.Clamp(Math.Ceiling(ShutdownPanel.DesiredSize.Width) + 8, 220, 320);
+        double dipHeight = Math.Max(54, Math.Ceiling(ShutdownPanel.DesiredSize.Height) + 6);
+
+        var hWnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
+        var windowId = Microsoft.UI.Win32Interop.GetWindowIdFromWindow(hWnd);
+        var appWindow = AppWindow.GetFromWindowId(windowId);
+
+        uint dpi = GetDpiForWindow(hWnd);
+        double scale = dpi > 0 ? dpi / 96.0 : 1.0;
+
+        int physicalW = (int)Math.Round(dipWidth * scale);
+        int physicalH = (int)Math.Round(dipHeight * scale);
+
+        var workArea = DisplayArea.Primary.WorkArea;
+        int posX = Math.Max(workArea.X + 8, workArea.X + workArea.Width - physicalW - (int)Math.Round(12 * scale));
+        int posY = Math.Max(workArea.Y + 8, workArea.Y + workArea.Height - physicalH - (int)Math.Round(12 * scale));
+
+        _hideTimer.Stop();
+        _isHiding = false;
+
+        appWindow.MoveAndResize(new RectInt32(posX, posY, physicalW, physicalH));
+        ShowWindow(hWnd, SW_SHOWNOACTIVATE);
+        ShutdownPanel.UpdateLayout();
+
+        ShutdownPanel.Measure(new Windows.Foundation.Size(320, 140));
+        double finalW = Math.Clamp(Math.Ceiling(ShutdownPanel.DesiredSize.Width) + 8, 220, 320);
+        double finalH = Math.Max(54, Math.Ceiling(ShutdownPanel.DesiredSize.Height) + 6);
+        int finalPW = (int)Math.Round(finalW * scale);
+        int finalPH = (int)Math.Round(finalH * scale);
+        if (Math.Abs(finalPW - physicalW) > 2 || Math.Abs(finalPH - physicalH) > 2)
+        {
+            int finalX = Math.Max(workArea.X + 8, workArea.X + workArea.Width - finalPW - (int)Math.Round(12 * scale));
+            int finalY = Math.Max(workArea.Y + 8, workArea.Y + workArea.Height - finalPH - (int)Math.Round(12 * scale));
+            appWindow.MoveAndResize(new RectInt32(finalX, finalY, finalPW, finalPH));
+        }
+
+        if (!alreadyShowingShutdown && AccessibilityService.AreAnimationsEnabled())
+        {
+            ShowStoryboard.Begin();
+        }
+        else
+        {
+            ShowStoryboard.Stop();
+            RootContainer.Opacity = 1.0;
+            ContainerTransform.Y = 0;
+        }
     }
 
     private void SetWindowPositionAndShow(double dipWidth, double dipHeight)

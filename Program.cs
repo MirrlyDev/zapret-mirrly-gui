@@ -14,6 +14,7 @@ public static class Program
     private const uint MB_OK = 0x00000000;
     private const uint MB_ICONERROR = 0x00000010;
     private static Mutex? _singleInstanceMutex;
+    private static string[] _startupArgs = Array.Empty<string>();
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
@@ -21,28 +22,20 @@ public static class Program
     [STAThread]
     public static void Main(string[] args)
     {
-        bool skipAdminCheck = args.Contains("--no-admin-check");
+        _startupArgs = args ?? Array.Empty<string>();
+        bool skipAdminCheck = _startupArgs.Contains("--no-admin-check", StringComparer.OrdinalIgnoreCase);
+
         if (!IsAdministrator() && !skipAdminCheck)
         {
-            try
+            if (TryRelaunchAsAdministrator(_startupArgs, out _))
             {
-                var processInfo = new System.Diagnostics.ProcessStartInfo
-                {
-                    FileName = Environment.ProcessPath,
-                    UseShellExecute = true,
-                    Verb = "runas",
-                    Arguments = string.Join(" ", args)
-                };
-                System.Diagnostics.Process.Start(processInfo);
+                return;
             }
-            catch (System.ComponentModel.Win32Exception)
-            {
-                // User cancelled UAC prompt or failed to elevate
-            }
-            return;
+            // If UAC was cancelled or Windows blocked auto-elevation, continue into the UI
+            // so MainWindow displays the Administrator Rights Required dialog with a retry button.
         }
 
-        bool skipSingleInstance = args.Contains("--qa-instance");
+        bool skipSingleInstance = _startupArgs.Contains("--qa-instance", StringComparer.OrdinalIgnoreCase);
         if (!skipSingleInstance)
         {
             _singleInstanceMutex = new Mutex(initiallyOwned: true, @"Local\ZapretMirrlyGUI.SingleInstance", out var createdNew);
@@ -110,7 +103,93 @@ public static class Program
         }
     }
 
-    private static bool IsAdministrator()
+    public static string[] StartupArgs => _startupArgs;
+
+    public static void ReleaseSingleInstanceMutex()
+    {
+        try
+        {
+            if (_singleInstanceMutex != null)
+            {
+                try { _singleInstanceMutex.ReleaseMutex(); } catch { }
+                try { _singleInstanceMutex.Dispose(); } catch { }
+                _singleInstanceMutex = null;
+            }
+        }
+        catch { }
+    }
+
+    public static bool TryRelaunchAsAdministrator(string[]? originalArgs, out string? error)
+    {
+        error = null;
+        try
+        {
+            var exePath = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exePath))
+            {
+                error = LocalizationService.T("Не удалось определить путь к исполняемому файлу.", "Could not determine executable path.");
+                return false;
+            }
+
+            ReleaseSingleInstanceMutex();
+
+            var filteredArgs = (originalArgs ?? Array.Empty<string>())
+                .Where(a => !string.Equals(a, "--no-admin-check", StringComparison.OrdinalIgnoreCase))
+                .ToArray();
+
+            var processInfo = new System.Diagnostics.ProcessStartInfo
+            {
+                FileName = exePath,
+                UseShellExecute = true,
+                Verb = "runas"
+            };
+            foreach (var arg in filteredArgs)
+            {
+                processInfo.ArgumentList.Add(arg);
+            }
+
+            var started = System.Diagnostics.Process.Start(processInfo);
+            if (started == null)
+            {
+                ReacquireMutexIfPossible();
+                error = LocalizationService.T("Не удалось запустить процесс с правами администратора.", "Failed to start elevated process.");
+                return false;
+            }
+            return true;
+        }
+        catch (System.ComponentModel.Win32Exception ex)
+        {
+            ReacquireMutexIfPossible();
+            error = ex.NativeErrorCode == 1223
+                ? LocalizationService.T("Запрос UAC отменён. Подтвердите запуск от имени администратора.", "UAC prompt was cancelled. Please approve administrator elevation.")
+                : ex.Message;
+            return false;
+        }
+        catch (Exception ex)
+        {
+            ReacquireMutexIfPossible();
+            error = ex.Message;
+            return false;
+        }
+    }
+
+    private static void ReacquireMutexIfPossible()
+    {
+        if (_startupArgs.Contains("--qa-instance", StringComparer.OrdinalIgnoreCase)) return;
+        if (_singleInstanceMutex != null) return;
+        try
+        {
+            _singleInstanceMutex = new Mutex(initiallyOwned: true, @"Local\ZapretMirrlyGUI.SingleInstance", out var createdNew);
+            if (!createdNew)
+            {
+                _singleInstanceMutex.Dispose();
+                _singleInstanceMutex = null;
+            }
+        }
+        catch { }
+    }
+
+    public static bool IsAdministrator()
     {
         using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
         var principal = new System.Security.Principal.WindowsPrincipal(identity);

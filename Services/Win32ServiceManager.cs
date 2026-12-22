@@ -95,6 +95,21 @@ public static class Win32ServiceManager
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool ChangeServiceConfig2(IntPtr hService, uint dwInfoLevel, ref SERVICE_DESCRIPTION lpInfo);
 
+    public static string? GetServiceBinaryPath(string serviceName)
+    {
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey($@"System\CurrentControlSet\Services\{serviceName}");
+            var raw = key?.GetValue("ImagePath")?.ToString();
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            return Environment.ExpandEnvironmentVariables(raw.Trim());
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
     public static bool IsServiceInstalled(string serviceName)
     {
         IntPtr scm = OpenSCManager(null, null, SC_MANAGER_CONNECT);

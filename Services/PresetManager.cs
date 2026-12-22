@@ -51,11 +51,35 @@ public static class PresetManager
                 ListFileHelper.WriteNormalizedText(listExcUser, "domain.example.abc");
 
             var root = ZapretService.FindZapretRoot();
+            RepairUtilsFlagFiles(root);
             var serviceBatPath = Path.Combine(root, "service.bat");
             var winws2Path = Path.Combine(root, "bin", "winws2.exe");
             if (!File.Exists(serviceBatPath) || !File.Exists(winws2Path))
             {
                 AssetsExtractor.ExtractEverythingIfNeeded(force: true);
+            }
+        }
+        catch { }
+    }
+
+    /// <summary>
+    /// Removes UTF-8 BOM and normalizes line endings on Flowseal utils/*.enabled flags
+    /// so both ZapretMirrlyGUI and native service.bat parse them identically.
+    /// </summary>
+    public static void RepairUtilsFlagFiles(string? zapretRoot = null)
+    {
+        try
+        {
+            var utilsDir = Path.Combine(zapretRoot ?? ZapretService.FindZapretRoot(), "utils");
+            if (!Directory.Exists(utilsDir)) return;
+
+            foreach (var name in new[] { "youtube_ws.enabled", "game_filter.enabled" })
+            {
+                var file = Path.Combine(utilsDir, name);
+                if (File.Exists(file))
+                {
+                    ListFileHelper.RepairFileIfCorrupted(file);
+                }
             }
         }
         catch { }
@@ -135,7 +159,7 @@ public static class PresetManager
         string udp = TryValidatePortRanges(config.UdpRange, out var validUdp) ? validUdp : "1024-65535";
 
         var content = $"mode={mode}\r\ntcp={tcp}\r\nudp={udp}\r\n";
-        File.WriteAllText(file, content, Encoding.UTF8);
+        File.WriteAllText(file, content, ListFileHelper.Utf8NoBom);
     }
 
     public static bool TryValidatePortRanges(string? input, out string normalized)
@@ -202,7 +226,7 @@ public static class PresetManager
         var utilsDir = Path.Combine(root, "utils");
         Directory.CreateDirectory(utilsDir);
         var file = Path.Combine(utilsDir, "youtube_ws.enabled");
-        File.WriteAllText(file, $"mode={normalized}\r\n", Encoding.UTF8);
+        File.WriteAllText(file, $"mode={normalized}\r\n", ListFileHelper.Utf8NoBom);
     }
 
     private static (string Options, string Profile) BuildYoutubeWsVars(string mode, string luaPrefix)
@@ -605,14 +629,26 @@ public static class PresetManager
         // Collapse duplicate spaces left when YoutubeWSOptions / YoutubeWSProfile are empty
         baseArgs = Regex.Replace(baseArgs, @"\s{2,}", " ").Trim();
 
+        string assembled = baseArgs;
+
+        var settings = SettingsManager.Instance;
+        if (!string.IsNullOrWhiteSpace(settings.BindInterface) &&
+            !string.Equals(settings.BindInterface, "default", StringComparison.OrdinalIgnoreCase))
+        {
+            int? ifaceIndex = ResolveNetworkInterfaceIndex(settings.BindInterface);
+            if (ifaceIndex.HasValue && ifaceIndex.Value > 0)
+            {
+                assembled = InsertGlobalArg(assembled, $"--wf-iface={ifaceIndex.Value}");
+            }
+        }
+
         var argsBuilder = new StringBuilder();
         if (forService)
         {
             argsBuilder.Append("--chdir ");
         }
-        argsBuilder.Append(baseArgs);
+        argsBuilder.Append(assembled);
 
-        var settings = SettingsManager.Instance;
         if (settings.AutoHostlist)
         {
             var listsDir = ZapretService.FindListsDirectory();
@@ -621,24 +657,15 @@ public static class PresetManager
             {
                 Directory.CreateDirectory(listsDir);
                 if (!File.Exists(autoListFile))
-                    File.WriteAllText(autoListFile, "", Encoding.UTF8);
+                    File.WriteAllText(autoListFile, "", ListFileHelper.Utf8NoBom);
             }
             catch { }
 
             string listsPrefix = forService ? @"..\lists\" : listsDir.TrimEnd('\\', '/') + @"\";
             string autoArgPath = listsPrefix + "autohostlist.txt";
-            argsBuilder.Append($" --new --name=\"AutoHostlist TCP\" --filter-tcp=80,443 --hostlist-auto=\"{autoArgPath}\" --payload=tls_client_hello,http_req --lua-desync=multisplit:pos=1:seqovl=568:seqovl_pattern=tls_4pda");
-            argsBuilder.Append($" --new --name=\"AutoHostlist UDP\" --filter-udp=443 --hostlist-auto=\"{autoArgPath}\" --payload=quic_initial --lua-desync=fake:blob=quic_google:repeats=6");
-        }
-
-        if (!string.IsNullOrWhiteSpace(settings.BindInterface) &&
-            !string.Equals(settings.BindInterface, "default", StringComparison.OrdinalIgnoreCase))
-        {
-            int? ifaceIndex = ResolveNetworkInterfaceIndex(settings.BindInterface);
-            if (ifaceIndex.HasValue && ifaceIndex.Value > 0)
-            {
-                argsBuilder.Append($" --wf-iface={ifaceIndex.Value}");
-            }
+            string importExclude = baseArgs.Contains("--template=h", StringComparison.OrdinalIgnoreCase) ? " --import=h" : "";
+            argsBuilder.Append($" --new --name=\"AutoHostlist TCP\" --filter-tcp=80,443 --hostlist-auto=\"{autoArgPath}\"{importExclude} --payload=tls_client_hello,http_req --lua-desync=multisplit:pos=1:seqovl=568:seqovl_pattern=tls_4pda");
+            argsBuilder.Append($" --new --name=\"AutoHostlist UDP\" --filter-udp=443 --hostlist-auto=\"{autoArgPath}\"{importExclude} --payload=quic_initial --lua-desync=fake:blob=quic_google:repeats=6");
         }
 
         if (!string.IsNullOrWhiteSpace(settings.CustomWinwsArgs))
@@ -647,6 +674,26 @@ public static class PresetManager
         }
 
         return argsBuilder.ToString().Trim();
+    }
+
+    public static string InsertGlobalArg(string baseArgs, string globalArg)
+    {
+        if (string.IsNullOrWhiteSpace(baseArgs)) return globalArg.Trim();
+        if (string.IsNullOrWhiteSpace(globalArg)) return baseArgs;
+
+        // Place global winws2 flags (such as --wf-iface) before the first profile/lua/template directive.
+        var m = Regex.Match(baseArgs, @"(?:^|\s)(--(?:lua-init|blob|template|new|filter-)\b)", RegexOptions.IgnoreCase);
+        if (m.Success)
+        {
+            int insertPos = m.Groups[1].Index;
+            string before = baseArgs.Substring(0, insertPos).TrimEnd();
+            string after = baseArgs.Substring(insertPos).TrimStart();
+            return string.IsNullOrEmpty(before)
+                ? $"{globalArg.Trim()} {after}"
+                : $"{before} {globalArg.Trim()} {after}";
+        }
+
+        return $"{baseArgs.TrimEnd()} {globalArg.Trim()}";
     }
 
     public static int? ResolveNetworkInterfaceIndex(string interfaceName)

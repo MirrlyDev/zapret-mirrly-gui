@@ -1,8 +1,10 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.ServiceProcess;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -16,6 +18,84 @@ public enum SystemCheckStatus
     Warn,
     Fail
 }
+
+public enum ConflictKind
+{
+    BypassService,
+    OrphanDriver,
+    ExternalProcess,
+    VendorService,
+    VpnService
+}
+
+public sealed class StartupConflictItem : INotifyPropertyChanged
+{
+    private bool _isSelected = true;
+    private bool _resolutionFailed;
+    private string _resolutionError = "";
+    private string _resolutionManualHint = "";
+
+    public string Id { get; init; } = "";
+    public string TargetName { get; init; } = "";
+    public string DisplayName { get; init; } = "";
+    public string CategoryLabel { get; init; } = "";
+    public string Detail { get; init; } = "";
+    public string ActionHint { get; init; } = "";
+    public ConflictKind Kind { get; init; }
+    public bool IsHardConflict { get; init; } = true;
+    public int[] ProcessIds { get; init; } = Array.Empty<int>();
+
+    public bool IsSelected
+    {
+        get => _isSelected;
+        set
+        {
+            if (_isSelected == value) return;
+            _isSelected = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool ResolutionFailed
+    {
+        get => _resolutionFailed;
+        set
+        {
+            if (_resolutionFailed == value) return;
+            _resolutionFailed = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public string ResolutionError
+    {
+        get => _resolutionError;
+        set
+        {
+            if (_resolutionError == value) return;
+            _resolutionError = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public string ResolutionManualHint
+    {
+        get => _resolutionManualHint;
+        set
+        {
+            if (_resolutionManualHint == value) return;
+            _resolutionManualHint = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private void OnPropertyChanged([CallerMemberName] string? name = null)
+        => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+}
+
+public sealed record ConflictResolutionItemResult(StartupConflictItem Item, bool Success, string Message, string ManualHint);
 
 public record SystemCheckItem(
     string Id,
@@ -31,9 +111,466 @@ public static class SystemDiagnosticsService
         "GoodbyeDPI", "discordfix_zapret", "winws1", "winws2"
     };
 
+    private static readonly string[] ConflictingExternalProcesses =
+    {
+        "goodbyedpi", "byedpi", "ciadpi", "winws", "winws2", "AdguardSvc", "Adguard", "TracSrvWrapper", "EPWD"
+    };
+
+    private static bool IsManagedZapretService()
+    {
+        try
+        {
+            var imagePath = Win32ServiceManager.GetServiceBinaryPath("zapret");
+            if (string.IsNullOrWhiteSpace(imagePath)) return false;
+            var serviceRoot = ServiceStagingManager.ServiceRoot.TrimEnd('\\', '/');
+            return imagePath.Contains(serviceRoot, StringComparison.OrdinalIgnoreCase);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static bool IsServiceActiveState(string? status)
+        => (status ?? "").ToUpperInvariant() is "RUNNING" or "START_PENDING" or "STOP_PENDING";
+
+    private static bool IsServiceActive(ServiceController svc)
+    {
+        try
+        {
+            svc.Refresh();
+            return svc.Status is ServiceControllerStatus.Running or ServiceControllerStatus.StartPending or ServiceControllerStatus.StopPending;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static string? TryGetProcessExecutablePath(Process proc)
+    {
+        try
+        {
+            return proc.MainModule?.FileName;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    public static Task<List<StartupConflictItem>> DetectStartupConflictsAsync()
+    {
+        return Task.Run(() =>
+        {
+            var conflicts = new List<StartupConflictItem>();
+            var seenServiceNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var coveredProcessNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            ServiceController[] allServices = Array.Empty<ServiceController>();
+            try { allServices = ServiceController.GetServices(); } catch { }
+
+            bool localWinwsRunning = ZapretService.IsRunning;
+            int? localWinwsPid = ZapretService.ActiveProcessId;
+            bool zapretInstalled = Win32ServiceManager.IsServiceInstalled("zapret");
+            bool ourZapretService = zapretInstalled && IsManagedZapretService();
+            string zapretStatus = zapretInstalled ? Win32ServiceManager.GetServiceStatusName("zapret") : "NOT_INSTALLED";
+            bool zapretActive = IsServiceActiveState(zapretStatus);
+            string serviceRoot = ServiceStagingManager.ServiceRoot.TrimEnd('\\', '/');
+
+            // 1. Conflicting third-party DPI bypass services (Stop + Delete)
+            foreach (var svcName in ConflictingBypassServices)
+            {
+                if (!Win32ServiceManager.IsServiceInstalled(svcName)) continue;
+                seenServiceNames.Add(svcName);
+                string status = Win32ServiceManager.GetServiceStatusName(svcName);
+                bool active = IsServiceActiveState(status);
+                conflicts.Add(new StartupConflictItem
+                {
+                    Id = $"svc:{svcName}",
+                    TargetName = svcName,
+                    DisplayName = svcName,
+                    CategoryLabel = LocalizationService.T("Служба обхода", "Bypass service"),
+                    Detail = active
+                        ? LocalizationService.T($"Активна ({ZapretService.FormatServiceStatusRu(status)}) — конфликтует с WinDivert/winws2.", $"Active ({ZapretService.FormatServiceStatusRu(status)}) — conflicts with WinDivert/winws2.")
+                        : LocalizationService.T("Установлена в системе — может запускаться автоматически и мешать winws2.", "Installed in system — may autostart and interfere with winws2."),
+                    ActionHint = active
+                        ? LocalizationService.T("Остановка и удаление службы", "Stop and remove service")
+                        : LocalizationService.T("Удаление службы", "Remove service"),
+                    Kind = ConflictKind.BypassService,
+                    IsHardConflict = true,
+                    IsSelected = true
+                });
+            }
+
+            // 2. External zapret service (or dual instance with local GUI winws2.exe)
+            if (zapretInstalled && (!ourZapretService || (zapretActive && localWinwsRunning)))
+            {
+                seenServiceNames.Add("zapret");
+                string? imagePath = Win32ServiceManager.GetServiceBinaryPath("zapret");
+                string detail = !ourZapretService
+                    ? LocalizationService.T(
+                        $"Сторонняя служба zapret ({ZapretService.FormatServiceStatusRu(zapretStatus)}){(string.IsNullOrEmpty(imagePath) ? "" : $": {imagePath}")}.",
+                        $"External zapret service ({ZapretService.FormatServiceStatusRu(zapretStatus)}){(string.IsNullOrEmpty(imagePath) ? "" : $": {imagePath}")}.")
+                    : LocalizationService.T(
+                        "Служба zapret запущена одновременно с локальным процессом winws2.exe.",
+                        "The zapret service is running alongside the local winws2.exe process.");
+                conflicts.Add(new StartupConflictItem
+                {
+                    Id = "svc:zapret",
+                    TargetName = "zapret",
+                    DisplayName = !ourZapretService
+                        ? LocalizationService.T("zapret (сторонняя служба)", "zapret (external service)")
+                        : LocalizationService.T("zapret (дублирующая служба)", "zapret (duplicate service)"),
+                    CategoryLabel = LocalizationService.T("Служба обхода", "Bypass service"),
+                    Detail = detail,
+                    ActionHint = LocalizationService.T("Остановка и удаление службы", "Stop and remove service"),
+                    Kind = ConflictKind.BypassService,
+                    IsHardConflict = true,
+                    IsSelected = true
+                });
+            }
+
+            // 3. Orphan WinDivert drivers (only when neither local winws2 nor our managed service is active)
+            if (!localWinwsRunning && !(ourZapretService && zapretActive))
+            {
+                foreach (var driverName in new[] { "WinDivert", "WinDivert14" })
+                {
+                    string drvStatus = Win32ServiceManager.GetServiceStatusName(driverName);
+                    if (!IsServiceActiveState(drvStatus)) continue;
+                    seenServiceNames.Add(driverName);
+                    conflicts.Add(new StartupConflictItem
+                    {
+                        Id = $"drv:{driverName}",
+                        TargetName = driverName,
+                        DisplayName = driverName,
+                        CategoryLabel = LocalizationService.T("Драйвер", "Driver"),
+                        Detail = LocalizationService.T(
+                            $"Драйвер перехвата пакетов активен ({ZapretService.FormatServiceStatusRu(drvStatus)}) без активного winws2.exe.",
+                            $"Packet driver is active ({ZapretService.FormatServiceStatusRu(drvStatus)}) without an active winws2.exe."),
+                        ActionHint = LocalizationService.T("Остановка и выгрузка драйвера", "Stop and unload driver"),
+                        Kind = ConflictKind.OrphanDriver,
+                        IsHardConflict = true,
+                        IsSelected = true
+                    });
+                }
+            }
+
+            // 4. Running vendor filtering services (Stop only, never delete!)
+            foreach (var svc in allServices)
+            {
+                try
+                {
+                    string name = svc.ServiceName;
+                    string display = svc.DisplayName;
+                    if (seenServiceNames.Contains(name)) continue;
+                    if (!IsServiceActive(svc)) continue;
+
+                    bool isAdguard = name.Equals("AdguardSvc", StringComparison.OrdinalIgnoreCase);
+                    bool isKiller = name.Contains("Killer", StringComparison.OrdinalIgnoreCase) || display.Contains("Killer", StringComparison.OrdinalIgnoreCase);
+                    bool isIntelConn = (name.Contains("Intel", StringComparison.OrdinalIgnoreCase) && name.Contains("Connectivity", StringComparison.OrdinalIgnoreCase) && name.Contains("Network", StringComparison.OrdinalIgnoreCase)) ||
+                                       (display.Contains("Intel", StringComparison.OrdinalIgnoreCase) && display.Contains("Connectivity", StringComparison.OrdinalIgnoreCase) && display.Contains("Network", StringComparison.OrdinalIgnoreCase));
+                    bool isCheckPoint = name.Equals("TracSrvWrapper", StringComparison.OrdinalIgnoreCase) || name.Equals("EPWD", StringComparison.OrdinalIgnoreCase);
+                    bool isSmartByte = name.Contains("SmartByte", StringComparison.OrdinalIgnoreCase) || display.Contains("SmartByte", StringComparison.OrdinalIgnoreCase);
+
+                    if (isAdguard || isKiller || isIntelConn || isCheckPoint || isSmartByte)
+                    {
+                        seenServiceNames.Add(name);
+                        if (isAdguard) coveredProcessNames.Add("adguardsvc");
+                        if (isCheckPoint) coveredProcessNames.Add(name);
+
+                        string reason = isAdguard
+                            ? LocalizationService.T("Фильтрация трафика AdGuard конфликтует с Discord и WinDivert.", "AdGuard traffic filtering conflicts with Discord and WinDivert.")
+                            : isCheckPoint
+                                ? LocalizationService.T("Сетевой фильтр Check Point блокирует работу WinDivert.", "Check Point network filter conflicts with WinDivert.")
+                                : LocalizationService.T("Служба сетевой оптимизации конфликтует с перехватом WinDivert.", "Network optimizer service conflicts with WinDivert capture.");
+
+                        conflicts.Add(new StartupConflictItem
+                        {
+                            Id = $"vsvc:{name}",
+                            TargetName = name,
+                            DisplayName = string.IsNullOrWhiteSpace(display) ? name : $"{display} ({name})",
+                            CategoryLabel = LocalizationService.T("Служба фильтрации", "Filter service"),
+                            Detail = reason,
+                            ActionHint = LocalizationService.T("Остановка службы (без удаления)", "Stop service (keep installed)"),
+                            Kind = ConflictKind.VendorService,
+                            IsHardConflict = true,
+                            IsSelected = true
+                        });
+                        continue;
+                    }
+
+                    // 5. Running third-party VPN services (Stop only, unchecked by default so user decides!)
+                    bool isVpn = (name.Contains("VPN", StringComparison.OrdinalIgnoreCase) ||
+                                  display.Contains("VPN", StringComparison.OrdinalIgnoreCase) ||
+                                  name.Equals("HappService", StringComparison.OrdinalIgnoreCase) ||
+                                  display.Contains("HappService", StringComparison.OrdinalIgnoreCase)) &&
+                                 !name.Contains("Zapret", StringComparison.OrdinalIgnoreCase);
+
+                    if (isVpn)
+                    {
+                        seenServiceNames.Add(name);
+                        conflicts.Add(new StartupConflictItem
+                        {
+                            Id = $"vpn:{name}",
+                            TargetName = name,
+                            DisplayName = string.IsNullOrWhiteSpace(display) ? name : $"{display} ({name})",
+                            CategoryLabel = "VPN",
+                            Detail = LocalizationService.T(
+                                "Активная VPN-служба может перехватывать трафик и конфликтовать с обходом DPI. Отметьте, если хотите остановить.",
+                                "Active VPN service may intercept traffic and conflict with DPI bypass. Check to stop it."),
+                            ActionHint = LocalizationService.T("Остановка службы (без удаления)", "Stop service (keep installed)"),
+                            Kind = ConflictKind.VpnService,
+                            IsHardConflict = false,
+                            IsSelected = false
+                        });
+                    }
+                }
+                catch { }
+            }
+
+            // 6. Conflicting running processes (excluding our own winws2.exe and processes already represented by a service row)
+            foreach (var procName in ConflictingExternalProcesses)
+            {
+                if (coveredProcessNames.Contains(procName)) continue;
+
+                var matching = new List<(int Pid, string? Path)>();
+                try
+                {
+                    foreach (var proc in Process.GetProcessesByName(procName))
+                    {
+                        using (proc)
+                        {
+                            try
+                            {
+                                if (proc.HasExited) continue;
+                                int pid = proc.Id;
+                                if (localWinwsPid.HasValue && pid == localWinwsPid.Value) continue;
+
+                                string? exePath = TryGetProcessExecutablePath(proc);
+                                if (procName.Equals("winws2", StringComparison.OrdinalIgnoreCase) &&
+                                    ourZapretService && zapretActive &&
+                                    !string.IsNullOrEmpty(exePath) &&
+                                    exePath.StartsWith(serviceRoot, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    continue;
+                                }
+
+                                matching.Add((pid, exePath));
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
+
+                if (matching.Count == 0) continue;
+
+                string pidsText = string.Join(", ", matching.Select(m => m.Pid));
+                string? firstPath = matching.Select(m => m.Path).FirstOrDefault(p => !string.IsNullOrEmpty(p));
+                string procDetail = string.IsNullOrEmpty(firstPath)
+                    ? LocalizationService.T($"Запущен процесс (PID: {pidsText}).", $"Running process (PID: {pidsText}).")
+                    : LocalizationService.T($"PID: {pidsText} — {firstPath}", $"PID: {pidsText} — {firstPath}");
+
+                conflicts.Add(new StartupConflictItem
+                {
+                    Id = $"proc:{procName}",
+                    TargetName = procName,
+                    DisplayName = $"{procName}.exe",
+                    CategoryLabel = LocalizationService.T("Процесс", "Process"),
+                    Detail = procDetail,
+                    ActionHint = LocalizationService.T("Завершение процесса", "Terminate process"),
+                    Kind = ConflictKind.ExternalProcess,
+                    IsHardConflict = true,
+                    IsSelected = true,
+                    ProcessIds = matching.Select(m => m.Pid).ToArray()
+                });
+            }
+
+            foreach (var svc in allServices)
+            {
+                try { svc.Dispose(); } catch { }
+            }
+
+            return conflicts
+                .OrderBy(c => c.Kind switch
+                {
+                    ConflictKind.BypassService => 0,
+                    ConflictKind.OrphanDriver => 1,
+                    ConflictKind.ExternalProcess => 2,
+                    ConflictKind.VendorService => 3,
+                    _ => 4
+                })
+                .ThenBy(c => c.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+        });
+    }
+
+    public static Task<List<ConflictResolutionItemResult>> ResolveStartupConflictsAsync(IEnumerable<StartupConflictItem> items)
+    {
+        var list = items.ToList();
+        return Task.Run(() =>
+        {
+            var results = new List<ConflictResolutionItemResult>(list.Count);
+            foreach (var item in list)
+            {
+                results.Add(ResolveSingleConflict(item));
+            }
+            return results;
+        });
+    }
+
+    private static ConflictResolutionItemResult ResolveSingleConflict(StartupConflictItem item)
+    {
+        try
+        {
+            if (item.Kind is ConflictKind.BypassService or ConflictKind.OrphanDriver)
+            {
+                bool isExternalZapret = item.Kind == ConflictKind.BypassService &&
+                                        item.TargetName.Equals("zapret", StringComparison.OrdinalIgnoreCase);
+
+                Win32ServiceManager.RemoveWin32Service(item.TargetName);
+                ZapretService.ExecuteCommand("sc.exe", $"stop {item.TargetName}");
+                ZapretService.ExecuteCommand("sc.exe", $"delete {item.TargetName}");
+
+                if (isExternalZapret)
+                {
+                    ZapretService.KillAllWinwsProcesses();
+                }
+
+                bool stillRunning = false;
+                bool stillInstalled = false;
+                for (int i = 0; i < 20; i++)
+                {
+                    string st = Win32ServiceManager.GetServiceStatusName(item.TargetName);
+                    stillRunning = IsServiceActiveState(st);
+                    stillInstalled = Win32ServiceManager.IsServiceInstalled(item.TargetName);
+                    if (!stillRunning && (item.Kind == ConflictKind.OrphanDriver || !stillInstalled))
+                        break;
+                    System.Threading.Thread.Sleep(200);
+                }
+
+                if (stillRunning || (item.Kind == ConflictKind.BypassService && stillInstalled))
+                {
+                    string msg = stillRunning
+                        ? LocalizationService.T("Служба или драйвер продолжает работать.", "Service or driver is still running.")
+                        : LocalizationService.T("Служба всё ещё зарегистрирована (помечена к удалению или защищена).", "Service is still registered (pending deletion or protected).");
+                    string hint = item.Kind == ConflictKind.OrphanDriver
+                        ? LocalizationService.T("Закройте программы, использующие WinDivert (другой zapret, GoodbyeDPI, VPN), или перезагрузите ПК.", "Close apps holding WinDivert (another zapret, GoodbyeDPI, VPN) or reboot Windows.")
+                        : LocalizationService.T($"Остановите и удалите '{item.TargetName}' вручную через services.msc или консоль администратора: sc stop {item.TargetName} && sc delete {item.TargetName}.", $"Stop and delete '{item.TargetName}' manually via services.msc or admin terminal: sc stop {item.TargetName} && sc delete {item.TargetName}.");
+                    return new ConflictResolutionItemResult(item, false, msg, hint);
+                }
+
+                return new ConflictResolutionItemResult(item, true, LocalizationService.T("Остановлено и удалено.", "Stopped and removed."), "");
+            }
+
+            if (item.Kind is ConflictKind.VendorService or ConflictKind.VpnService)
+            {
+                bool stopCallOk = Win32ServiceManager.StopWin32Service(item.TargetName);
+                if (!stopCallOk)
+                {
+                    ZapretService.ExecuteCommand("sc.exe", $"stop {item.TargetName}");
+                }
+
+                bool stillRunning = false;
+                for (int i = 0; i < 25; i++)
+                {
+                    string st = Win32ServiceManager.GetServiceStatusName(item.TargetName);
+                    stillRunning = IsServiceActiveState(st);
+                    if (!stillRunning) break;
+                    System.Threading.Thread.Sleep(200);
+                }
+
+                if (stillRunning)
+                {
+                    string hint = item.TargetName.Equals("AdguardSvc", StringComparison.OrdinalIgnoreCase)
+                        ? LocalizationService.T("Закройте AdGuard из трея или приостановите защиту в его настройках.", "Exit AdGuard from the system tray or pause protection in AdGuard settings.")
+                        : item.Kind == ConflictKind.VpnService
+                            ? LocalizationService.T("Отключите VPN в его приложении или остановите службу вручную в services.msc.", "Disconnect the VPN in its client or stop the service manually in services.msc.")
+                            : LocalizationService.T($"Остановите службу '{item.TargetName}' вручную в services.msc (возможна самозащита или зависимость).", $"Stop '{item.TargetName}' manually in services.msc (self-protection or dependency may block stopping).");
+                    return new ConflictResolutionItemResult(
+                        item,
+                        false,
+                        LocalizationService.T("Не удалось остановить службу автоматически.", "Could not stop service automatically."),
+                        hint);
+                }
+
+                return new ConflictResolutionItemResult(item, true, LocalizationService.T("Служба остановлена.", "Service stopped."), "");
+            }
+
+            if (item.Kind == ConflictKind.ExternalProcess)
+            {
+                int? localWinwsPid = ZapretService.ActiveProcessId;
+                var targets = item.ProcessIds.Length > 0
+                    ? item.ProcessIds
+                    : Process.GetProcessesByName(item.TargetName).Select(p => { using (p) return p.Id; }).ToArray();
+
+                foreach (var pid in targets)
+                {
+                    if (localWinwsPid.HasValue && pid == localWinwsPid.Value) continue;
+                    try
+                    {
+                        using var proc = Process.GetProcessById(pid);
+                        if (!proc.HasExited)
+                        {
+                            proc.Kill(entireProcessTree: true);
+                            try { proc.WaitForExit(3000); } catch { }
+                        }
+                    }
+                    catch { }
+                }
+
+                bool stillAlive = false;
+                try
+                {
+                    foreach (var proc in Process.GetProcessesByName(item.TargetName))
+                    {
+                        using (proc)
+                        {
+                            try
+                            {
+                                if (!proc.HasExited && (!localWinwsPid.HasValue || proc.Id != localWinwsPid.Value))
+                                {
+                                    stillAlive = true;
+                                    break;
+                                }
+                            }
+                            catch { }
+                        }
+                    }
+                }
+                catch { }
+
+                if (stillAlive)
+                {
+                    string hint = LocalizationService.T(
+                        $"Закройте '{item.DisplayName}' вручную через трей или Диспетчер задач.",
+                        $"Close '{item.DisplayName}' manually from the system tray or Task Manager.");
+                    return new ConflictResolutionItemResult(
+                        item,
+                        false,
+                        LocalizationService.T("Процесс продолжает работать (возможна самозащита или автоперезапуск).", "Process is still running (self-protection or auto-restart)."),
+                        hint);
+                }
+
+                return new ConflictResolutionItemResult(item, true, LocalizationService.T("Процесс завершён.", "Process terminated."), "");
+            }
+
+            return new ConflictResolutionItemResult(item, false, LocalizationService.T("Неизвестный тип конфликта.", "Unknown conflict type."), "");
+        }
+        catch (Exception ex)
+        {
+            return new ConflictResolutionItemResult(
+                item,
+                false,
+                ex.Message,
+                LocalizationService.T("Закройте или остановите этот элемент вручную.", "Close or stop this item manually."));
+        }
+    }
+
     public static async Task<(List<SystemCheckItem> Checks, List<string> Logs)> RunAllChecksAsync()
     {
-        return await Task.Run(() =>
+        return await Task.Run(async () =>
         {
             var checks = new List<SystemCheckItem>();
             var logs = new List<string>();
@@ -229,8 +766,89 @@ public static class SystemDiagnosticsService
                 dohEnabled ? LocalizationService.T("Настроен", "Enabled") : LocalizationService.T("Не настроен", "Not set"),
                 dohEnabled
                     ? LocalizationService.T("Шифрование DNS (DoH) настроено в параметрах Windows.", "DNS over HTTPS (DoH) is configured in Windows settings.")
-                    : LocalizationService.T("DoH в Windows не настроен — включите безопасный DNS в браузере или параметрах Windows.", "Windows DoH is not configured — enable secure DNS in Windows or your browser.")));
+                    : LocalizationService.T("DoH в Windows не настроен — включите безопасный DNS в браузере или кнопкой «Включить DoH» справа.", "Windows DoH is not configured — enable secure DNS in your browser or via \"Enable DoH\" on the right.")));
             logs.Add(dohEnabled ? "[PASS] Windows DoH configured." : "[WARN] Windows DoH not detected.");
+
+            // 14b. Live DNS hijacking / NXDOMAIN spoofing probe (UDP/53 -> NSDI + TCP/53 + DoH reachability)
+            try
+            {
+                var dnsReport = await DnsProbeService.ProbeAsync();
+                logs.AddRange(dnsReport.Logs);
+
+                var reachableDoh = dnsReport.DohResults
+                    .Where(d => d.IsReachable)
+                    .Select(d => d.Provider.Hostname)
+                    .ToList();
+                string dohHint = reachableDoh.Count > 0
+                    ? LocalizationService.T($"Доступные DoH: {string.Join(", ", reachableDoh)}.", $"Reachable DoH: {string.Join(", ", reachableDoh)}.")
+                    : LocalizationService.T("Ни один проверенный DoH не ответил (запустите winws2.exe или используйте туннель/VPN).", "No tested DoH endpoint responded (start winws2.exe or use a VPN/tunnel).");
+
+                bool tcpWorked = dnsReport.TcpFallbackResults.Any(r =>
+                    r.ReceivedResponse && r.RCode == 0 && r.Addresses.Count > 0 && r.Addresses.All(ip => !DnsProbeService.IsBogusOrStubIp(ip)));
+                string tcpNote = tcpWorked
+                    ? LocalizationService.T(" TCP/53 ответил без подмены.", " TCP/53 answered cleanly.")
+                    : "";
+
+                (SystemCheckStatus dnsStatus, string dnsSummary, string dnsDetail) = dnsReport.Verdict switch
+                {
+                    DnsSpoofVerdict.SpoofedNxdomain => (
+                        SystemCheckStatus.Fail,
+                        LocalizationService.T("Подмена NXDOMAIN", "NXDOMAIN spoofing"),
+                        LocalizationService.T(
+                            $"Перехват UDP/53: {string.Join(", ", dnsReport.UdpResults.Where(r => r.IsNxdomain).Select(r => r.Domain))} -> NXDOMAIN (НСДИ/ТСПУ).{tcpNote} {dohHint}",
+                            $"UDP/53 hijack: {string.Join(", ", dnsReport.UdpResults.Where(r => r.IsNxdomain).Select(r => r.Domain))} -> NXDOMAIN.{tcpNote} {dohHint}")),
+                    DnsSpoofVerdict.SpoofedBogusIp => (
+                        SystemCheckStatus.Fail,
+                        LocalizationService.T("Подмена IP", "IP spoofing"),
+                        LocalizationService.T(
+                            $"UDP/53 вернул подменённый локальный/служебный IP.{tcpNote} {dohHint}",
+                            $"UDP/53 returned a spoofed local/stub IP.{tcpNote} {dohHint}")),
+                    DnsSpoofVerdict.EmptyAnswer => (
+                        SystemCheckStatus.Warn,
+                        LocalizationService.T("Пустой ответ", "Empty answer"),
+                        LocalizationService.T(
+                            $"UDP/53 вернул пустой ответ (возможна фильтрация DNS).{tcpNote} {dohHint}",
+                            $"UDP/53 returned an empty answer (possible DNS filtering).{tcpNote} {dohHint}")),
+                    DnsSpoofVerdict.AuthoritativeFlagOnly => (
+                        SystemCheckStatus.Warn,
+                        LocalizationService.T("Признаки перехвата", "Intercept sign"),
+                        LocalizationService.T(
+                            $"Публичный UDP/53 ответил с флагом AA=1 (возможен прозрачный прокси DNS). {dohHint}",
+                            $"Public UDP/53 replied with AA=1 flag (possible transparent DNS proxy). {dohHint}")),
+                    DnsSpoofVerdict.UdpBlockedOrTimeout => (
+                        SystemCheckStatus.Warn,
+                        LocalizationService.T("Нет ответа UDP/53", "No UDP/53 reply"),
+                        LocalizationService.T(
+                            $"Открытый UDP/53 не ответил (блокировка порта 53 или нет сети).{tcpNote} {dohHint}",
+                            $"Plain UDP/53 did not respond (port 53 blocked or offline).{tcpNote} {dohHint}")),
+                    _ => (
+                        SystemCheckStatus.Pass,
+                        LocalizationService.T("Подмены нет", "Clean"),
+                        LocalizationService.T(
+                            $"Открытый UDP/53 вернул корректные IP для youtube.com и discord.com. {dohHint}",
+                            $"Plain UDP/53 returned valid IPs for youtube.com and discord.com. {dohHint}"))
+                };
+
+                checks.Add(new SystemCheckItem(
+                    "dns_nxdomain_spoof",
+                    LocalizationService.T("Подмена DNS (UDP/53 / NXDOMAIN)", "DNS spoofing (UDP/53 / NXDOMAIN)"),
+                    dnsStatus,
+                    dnsSummary,
+                    dnsDetail));
+                logs.Add(dnsStatus == SystemCheckStatus.Pass
+                    ? "[PASS] UDP/53 DNS spoofing check passed."
+                    : $"[{(dnsStatus == SystemCheckStatus.Fail ? "FAIL" : "WARN")}] {dnsDetail}");
+            }
+            catch (Exception ex)
+            {
+                checks.Add(new SystemCheckItem(
+                    "dns_nxdomain_spoof",
+                    LocalizationService.T("Подмена DNS (UDP/53 / NXDOMAIN)", "DNS spoofing (UDP/53 / NXDOMAIN)"),
+                    SystemCheckStatus.Warn,
+                    LocalizationService.T("Ошибка проверки", "Probe failed"),
+                    LocalizationService.T($"Не удалось выполнить DNS-проверку: {ex.Message}", $"Could not run DNS probe: {ex.Message}")));
+                logs.Add($"[WARN] DNS probe error: {ex.Message}");
+            }
 
             // 15. Hosts file check (youtube.com / youtu.be)
             bool hostsConflict = false;
@@ -265,20 +883,25 @@ public static class SystemDiagnosticsService
                 hostsDetail));
             logs.Add(hostsConflict ? $"[WARN] {hostsDetail}" : "[PASS] hosts check passed.");
 
-            // 16. WinDivert orphan & conflicting bypass services
+            // 16. WinDivert orphan, dual zapret instance, & conflicting bypass services
+            bool localWinwsActive = ZapretService.IsRunning;
             bool winwsActive = Process.GetProcessesByName("winws2").Length > 0 || Process.GetProcessesByName("winws").Length > 0;
+            string zapretSvcState = Win32ServiceManager.GetServiceStatusName("zapret");
+            bool dualZapretConflict = localWinwsActive && string.Equals(zapretSvcState, "RUNNING", StringComparison.OrdinalIgnoreCase);
             string wdState = Win32ServiceManager.GetServiceStatusName("WinDivert");
             string wd14State = Win32ServiceManager.GetServiceStatusName("WinDivert14");
             bool wdOrphan = !winwsActive && (wdState is "RUNNING" or "STOP_PENDING" || wd14State is "RUNNING" or "STOP_PENDING");
             var bypassConflicts = ConflictingBypassServices.Where(Win32ServiceManager.IsServiceInstalled).ToList();
 
-            SystemCheckStatus conflictStatus = (wdOrphan || bypassConflicts.Count > 0)
+            SystemCheckStatus conflictStatus = (wdOrphan || dualZapretConflict || bypassConflicts.Count > 0)
                 ? SystemCheckStatus.Fail
                 : SystemCheckStatus.Pass;
-            string conflictSummary = (wdOrphan || bypassConflicts.Count > 0)
+            string conflictSummary = (wdOrphan || dualZapretConflict || bypassConflicts.Count > 0)
                 ? LocalizationService.T("Обнаружен конфликт", "Conflict detected")
                 : LocalizationService.T("Чисто", "Clear");
             var conflictDetails = new List<string>();
+            if (dualZapretConflict)
+                conflictDetails.Add(LocalizationService.T("Одновременно запущены служба zapret и локальный процесс winws2.exe", "Both zapret Windows service and local winws2.exe are running"));
             if (wdOrphan)
                 conflictDetails.Add(LocalizationService.T($"WinDivert активен ({wdState}) без запущенного winws2.exe", $"WinDivert active ({wdState}) without running winws2.exe"));
             if (bypassConflicts.Count > 0)
@@ -452,48 +1075,50 @@ public static class SystemDiagnosticsService
 
     private static bool CheckTcpTimestamps()
     {
-        try
-        {
-            using var key = Registry.LocalMachine.OpenSubKey(@"System\CurrentControlSet\Services\Tcpip\Parameters");
-            if (key != null)
-            {
-                var val = key.GetValue("Tcp1323Opts");
-                if (val != null)
-                {
-                    int opts = Convert.ToInt32(val);
-                    if (opts == 1 || opts == 3) return true;
-                }
-            }
-        }
-        catch { }
-
-        try
-        {
-            var output = ZapretService.ExecuteCommand("netsh.exe", "interface tcp show global");
-            return output.Contains("timestamps", StringComparison.OrdinalIgnoreCase) &&
-                   output.Contains("enabled", StringComparison.OrdinalIgnoreCase);
-        }
-        catch
-        {
-            return false;
-        }
+        return ZapretService.AreTcpTimestampsEnabled();
     }
 
-    private static bool CheckWindowsDohEnabled()
+    public static bool CheckWindowsDohEnabled()
     {
         try
         {
-            using var key = Registry.LocalMachine.OpenSubKey(@"System\CurrentControlSet\Services\Dnscache\InterfaceSpecificParameters");
-            if (key == null) return false;
-            foreach (var subkeyName in key.GetSubKeyNames())
-            {
-                using var subkey = key.OpenSubKey(subkeyName);
-                var val = subkey?.GetValue("DohFlags");
-                if (val != null && Convert.ToInt32(val) > 0)
-                    return true;
-            }
+            using var rootKey = Registry.LocalMachine.OpenSubKey(@"System\CurrentControlSet\Services\Dnscache\InterfaceSpecificParameters");
+            if (rootKey == null) return false;
+            return HasDohFlagsRecursive(rootKey, maxDepth: 8);
         }
         catch { }
+        return false;
+    }
+
+    private static bool HasDohFlagsRecursive(RegistryKey key, int maxDepth)
+    {
+        if (maxDepth < 0) return false;
+
+        try
+        {
+            var val = key.GetValue("DohFlags");
+            if (val != null && Convert.ToInt64(val) > 0)
+                return true;
+        }
+        catch { }
+
+        if (maxDepth == 0) return false;
+
+        string[] subkeys;
+        try { subkeys = key.GetSubKeyNames(); }
+        catch { return false; }
+
+        foreach (var subkeyName in subkeys)
+        {
+            try
+            {
+                using var subkey = key.OpenSubKey(subkeyName);
+                if (subkey != null && HasDohFlagsRecursive(subkey, maxDepth - 1))
+                    return true;
+            }
+            catch { }
+        }
+
         return false;
     }
 }

@@ -330,19 +330,26 @@ public static class TgWsProxyService
 
     public static Task StopProxyAsync() => Task.Run(StopProxy);
 
-    public static void StopProxy()
+    public static void StopProxy() => StopProxy(persistDisabled: true);
+
+    public static void StopProxy(bool persistDisabled)
     {
-        SettingsManager.Instance.TgWsProxyEnabled = false;
-        SettingsManager.Save();
+        if (persistDisabled)
+        {
+            SettingsManager.Instance.TgWsProxyEnabled = false;
+            SettingsManager.Save();
+        }
 
         bool wasRunning;
+        bool engineInitialized;
         lock (_stateLock)
         {
             wasRunning = _isRunning;
+            engineInitialized = _engineInitialized;
             _isRunning = false;
         }
 
-        if (wasRunning || _engineInitialized)
+        if (wasRunning || engineInitialized)
         {
             try
             {

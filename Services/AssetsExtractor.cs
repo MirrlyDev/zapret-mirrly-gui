@@ -150,12 +150,13 @@ public static class AssetsExtractor
                 preserveUtilsFlags: !force);
         }
 
-        // 4. Heal any existing CR-only or BOM-corrupted list files without touching user content
+        // 4. Heal any existing CR-only or BOM-corrupted list and utils flag files without touching user content
         ListFileHelper.RepairAllListsInDirectory(activeListsDir);
         if (!string.Equals(Path.GetFullPath(activeListsDir), Path.GetFullPath(zapretListsDir), StringComparison.OrdinalIgnoreCase))
         {
             ListFileHelper.RepairAllListsInDirectory(zapretListsDir);
         }
+        PresetManager.RepairUtilsFlagFiles(zapretDir);
 
         // 5. Record upgrade-triggered list migration state for UI prompt
         string lastSeen = SettingsManager.Instance.LastSeenVersion ?? "";

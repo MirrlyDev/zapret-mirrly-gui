@@ -85,13 +85,13 @@ public static class LocalizationService
         ["Тестирование стратегий и системные проверки"] = "Strategy testing and system checks",
         ["Версия актуальна"] = "Up to date",
         ["Приложение актуально"] = "Application is up to date",
-        ["Установлена последняя версия Zapret Mirrly GUI (v2.1.4)."] = "You have the latest version of Zapret Mirrly GUI (v2.1.4).",
+        ["Установлена последняя версия Zapret Mirrly GUI (v2.1.5)."] = "You have the latest version of Zapret Mirrly GUI (v2.1.5).",
         ["Поддержать"] = "Support",
         ["Поддержка разработки и авторы компонентов"] = "Support development and component authors",
         ["Настройки"] = "Settings",
         ["Параметры приложения, фильтров и обновлений"] = "Application, filter, and update settings",
-        ["Что нового в v2.1.4"] = "What is new in v2.1.4",
-        ["Версия 2.1.4"] = "Version 2.1.4",
+        ["Что нового в v2.1.5"] = "What is new in v2.1.5",
+        ["Версия 2.1.5"] = "Version 2.1.5",
 
         // Tray Window
         ["Доступно обновление"] = "Update available",
@@ -198,14 +198,17 @@ public static class LocalizationService
         ["ХОД ПРОВЕРКИ"] = "TEST OUTPUT",
         ["Копировать лог диагностики"] = "Copy diagnostics log",
         ["АУДИТ СРЕДЫ"] = "ENVIRONMENT AUDIT",
-        ["16 ПРОВЕРОК СИСТЕМЫ FLOWSEAL v2.0"] = "16 FLOWSEAL v2.0 SYSTEM CHECKS",
-        ["Проверка BFE, WinDivert64.sys, TCP Timestamps, системного прокси, DoH, файла hosts и конфликтующих фильтров."] = "Checks BFE, WinDivert64.sys, TCP Timestamps, system proxy, DoH, hosts file, and conflicting filters.",
+        ["ПРОВЕРКИ СИСТЕМЫ И DNS (FLOWSEAL v2.0)"] = "SYSTEM & DNS CHECKS (FLOWSEAL v2.0)",
+        ["Проверка BFE, WinDivert64.sys, TCP Timestamps, системного прокси, DoH, подмены UDP/53 (NXDOMAIN), файла hosts и конфликтующих фильтров."] = "Checks BFE, WinDivert64.sys, TCP Timestamps, system proxy, DoH, UDP/53 NXDOMAIN spoofing, hosts file, and conflicting filters.",
         ["Запустить проверку"] = "Run check",
         ["ИСПРАВЛЕНИЕ И ОЧИСТКА"] = "FIXES & CLEANUP",
         ["Устранить конфликты и драйвер"] = "Fix conflicts and driver",
         ["Очистить кэш Discord (все ветки)"] = "Clear Discord cache (all branches)",
         ["Системная проверка не запускалась"] = "System diagnostics has not been run yet",
-        ["Будут проверены драйвер WinDivert64.sys, BFE, прокси, DoH, hosts, пути и конфликтующее ПО."] = "Checks WinDivert64.sys driver, BFE, proxy, DoH, hosts, paths, and conflicting software.",
+        ["Будут проверены драйвер WinDivert64.sys, BFE, прокси, DoH, подмена UDP/53 (NXDOMAIN), hosts, пути и конфликтующее ПО."] = "Checks WinDivert64.sys driver, BFE, proxy, DoH, UDP/53 NXDOMAIN spoofing, hosts, paths, and conflicting software.",
+        ["Системный DoH (против NXDOMAIN)"] = "System DoH (against NXDOMAIN)",
+        ["Включить DoH"] = "Enable DoH",
+        ["Сбросить DNS"] = "Reset DNS",
 
         // SettingsPage Navigation & Subpages
         ["Приложение, фильтры и обновления"] = "App, filters, and updates",
@@ -327,8 +330,8 @@ public static class LocalizationService
         ["Сайт"] = "Website",
         ["Единый официальный портал всех проектов, релизов и документации экосистемы MirrlyDev."] = "Unified official portal for all projects, releases, and docs in the MirrlyDev ecosystem.",
         ["Автор: joycecurcirt539-dot"] = "Author: joycecurcirt539-dot",
-        ["Zapret Mirrly GUI v2.1.4 — оболочка для winws2 (Flowseal v2.0) и mirrlyengine."] = "Zapret Mirrly GUI v2.1.4 — shell for winws2 (Flowseal v2.0) and mirrlyengine.",
-        ["Zapret Mirrly GUI v2.1.4  •  Flowseal zapret2 + mirrlyengine"] = "Zapret Mirrly GUI v2.1.4  •  Flowseal zapret2 + mirrlyengine",
+        ["Zapret Mirrly GUI v2.1.5 — оболочка для winws2 (Flowseal v2.0) и mirrlyengine."] = "Zapret Mirrly GUI v2.1.5 — shell for winws2 (Flowseal v2.0) and mirrlyengine.",
+        ["Zapret Mirrly GUI v2.1.5  •  Flowseal zapret2 + mirrlyengine"] = "Zapret Mirrly GUI v2.1.5  •  Flowseal zapret2 + mirrlyengine",
 
         // SettingsPage — Global HotKeys
         ["ГОРЯЧИЕ КЛАВИШИ"] = "GLOBAL HOTKEYS",

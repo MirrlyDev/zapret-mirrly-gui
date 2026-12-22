@@ -69,9 +69,21 @@ public partial class DashboardViewModel : ObservableObject
 
     public void OnLoaded()
     {
+        ZapretService.OnStatusChanged -= OnZapretStatusChanged;
+        ZapretService.OnLogReceived -= OnZapretLogReceived;
+        LocalizationService.LanguageChanged -= OnLanguageChanged;
+
+        if (string.IsNullOrEmpty(LaunchLogText))
+        {
+            var history = ZapretService.GetLogHistory();
+            if (history.Count > 0)
+            {
+                LaunchLogText = string.Join("\n", history) + "\n";
+            }
+        }
+
         ZapretService.OnStatusChanged += OnZapretStatusChanged;
         ZapretService.OnLogReceived += OnZapretLogReceived;
-        LocalizationService.LanguageChanged -= OnLanguageChanged;
         LocalizationService.LanguageChanged += OnLanguageChanged;
 
         LoadPresets();
@@ -191,7 +203,9 @@ public partial class DashboardViewModel : ObservableObject
 
         if (isRunning)
         {
-            if (string.IsNullOrEmpty(_runningPreset))
+            if (!string.IsNullOrEmpty(ZapretService.ActivePreset))
+                _runningPreset = ZapretService.ActivePreset;
+            else if (string.IsNullOrEmpty(_runningPreset))
                 _runningPreset = SelectedPreset;
 
             StatusBadgeBg = ThemeTokens.GetBrush("StatusSuccessBgBrush");
@@ -199,7 +213,7 @@ public partial class DashboardViewModel : ObservableObject
             StatusIconFg = ThemeTokens.GetBrush("StatusSuccessBrush");
             StatusIndicatorIconGlyph = "\uE73E";
             StatusTitle = LocalizationService.T("Обход активен", "Bypass active");
-            ServiceNote = LocalizationService.T($"Запущен локально ({SelectedPreset})", $"Running locally ({SelectedPreset})");
+            ServiceNote = LocalizationService.T($"Запущен локально ({_runningPreset})", $"Running locally ({_runningPreset})");
             ActionButtonText = LocalizationService.T("Остановить обход", "Stop bypass");
 
             PresetRestartBannerVisibility = !string.IsNullOrEmpty(_runningPreset) &&
@@ -308,7 +322,15 @@ public partial class DashboardViewModel : ObservableObject
             {
                 if (ZapretService.IsRunning)
                 {
-                    ZapretService.StopBypass();
+                    ZapretService.StopBypass(
+                        unloadWinDivert: true,
+                        onProgress: msg =>
+                        {
+                            if (_dispatcherQueue != null && !_dispatcherQueue.HasThreadAccess)
+                                _dispatcherQueue.TryEnqueue(() => ServiceNote = msg);
+                            else
+                                ServiceNote = msg;
+                        });
                     _runningPreset = "";
                 }
                 else
@@ -320,10 +342,6 @@ public partial class DashboardViewModel : ObservableObject
                         presetToRun = Presets[0];
 
                     if (string.IsNullOrEmpty(presetToRun)) return;
-
-                    string serviceStatus = ZapretService.GetServiceStatus();
-                    if (serviceStatus == "RUNNING")
-                        ZapretService.RemoveService();
 
                     var mode = PresetManager.GetGameFilterConfig().Mode;
                     _runningPreset = presetToRun;
@@ -409,8 +427,8 @@ public partial class DashboardViewModel : ObservableObject
 
         try
         {
-            var ytTask = NetworkLatencyService.MeasureHttpSniLatencyAsync("YouTube", "https://www.youtube.com/generate_204", 1500);
-            var dcTask = NetworkLatencyService.MeasureHttpSniLatencyAsync("Discord", "https://discord.com/api/v9/gateway", 1500);
+            var ytTask = NetworkLatencyService.MeasureHttpSniLatencyAsync("YouTube", "https://www.youtube.com/generate_204", 2500);
+            var dcTask = NetworkLatencyService.MeasureHttpSniLatencyAsync("Discord", "https://discord.com/api/v9/gateway", 2500);
             var lossTask = NetworkLatencyService.MeasurePacketLossAsync("1.1.1.1", 2, 500);
 
             await Task.WhenAll(ytTask, dcTask, lossTask);

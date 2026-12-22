@@ -276,7 +276,7 @@
                 </Grid.RowDefinitions>
 
                 <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
-                    <TextBlock Grid.Column="0" Text="16 ПРОВЕРОК СИСТЕМЫ FLOWSEAL v2.0" Style="{StaticResource SectionEyebrowStyle}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="0" Text="ПРОВЕРКИ СИСТЕМЫ И DNS (FLOWSEAL v2.0)" Style="{StaticResource SectionEyebrowStyle}" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="1" x:Name="SystemDiagSummaryText" Text="Нажмите «Запустить проверку»" FontSize="11.5" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite" />
                 </Grid>
 
@@ -287,7 +287,7 @@
                             <Border x:Name="SystemDiagEmptyState" Padding="24,36">
                                 <StackPanel Spacing="6" HorizontalAlignment="Center">
                                     <TextBlock Text="Системная проверка не запускалась" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" HorizontalAlignment="Center" />
-                                    <TextBlock Text="Будут проверены драйвер WinDivert64.sys, BFE, прокси, DoH, hosts, пути и конфликтующее ПО." Style="{StaticResource MirrlyTextSmallStyle}" HorizontalAlignment="Center" TextAlignment="Center" />
+                                    <TextBlock Text="Будут проверены драйвер WinDivert64.sys, BFE, прокси, DoH, подмена UDP/53 (NXDOMAIN), hosts, пути и конфликтующее ПО." Style="{StaticResource MirrlyTextSmallStyle}" HorizontalAlignment="Center" TextAlignment="Center" />
                                 </StackPanel>
                             </Border>
 
@@ -326,7 +326,7 @@
                 <Border Grid.Row="0" Style="{StaticResource GlassCardStyle}" Padding="16">
                     <StackPanel Spacing="10">
                         <TextBlock Text="АУДИТ СРЕДЫ" Style="{StaticResource SectionEyebrowStyle}" />
-                        <TextBlock Text="Проверка BFE, WinDivert64.sys, TCP Timestamps, системного прокси, DoH, файла hosts и конфликтующих фильтров." Style="{StaticResource MirrlyTextSmallStyle}" />
+                        <TextBlock Text="Проверка BFE, WinDivert64.sys, TCP Timestamps, системного прокси, DoH, подмены UDP/53 (NXDOMAIN), файла hosts и конфликтующих фильтров." Style="{StaticResource MirrlyTextSmallStyle}" />
 
                         <Button x:Name="RunSystemDiagnosticsBtn" Click="RunSystemDiagnosticsBtn_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource PremiumAccentButtonStyle}" HorizontalAlignment="Stretch" Height="38">
                             <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
@@ -348,6 +348,23 @@
                         <Button x:Name="ClearDiscordCacheBtn" Click="ClearDiscordCacheBtn_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource SecondaryActionButtonStyle}" HorizontalAlignment="Stretch" Height="34">
                             <TextBlock Text="Очистить кэш Discord (все ветки)" />
                         </Button>
+
+                        <Border Style="{StaticResource HairlineDividerStyle}" Margin="0,2" />
+
+                        <TextBlock Text="Системный DoH (против NXDOMAIN)" Style="{StaticResource MirrlyTextSmallStyle}" />
+                        <ComboBox x:Name="DohProviderComboBox" HorizontalAlignment="Stretch" Height="32" AutomationProperties.Name="Выбор DoH-провайдера для Windows">
+                            <ComboBoxItem Content="Quad9 (dns.quad9.net)" Tag="quad9" IsSelected="True" />
+                            <ComboBoxItem Content="Google (dns.google)" Tag="google" />
+                            <ComboBoxItem Content="Cloudflare (cloudflare-dns.com)" Tag="cloudflare" />
+                        </ComboBox>
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                            <Button Grid.Column="0" x:Name="EnableWindowsDohBtn" Click="EnableWindowsDohBtn_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource SecondaryActionButtonStyle}" HorizontalAlignment="Stretch" Height="32" AutomationProperties.Name="Включить системный DoH в Windows">
+                                <TextBlock Text="Включить DoH" FontSize="12" />
+                            </Button>
+                            <Button Grid.Column="1" x:Name="ResetDnsDhcpBtn" Click="ResetDnsDhcpBtn_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource SecondaryActionButtonStyle}" Height="32" Padding="10,0" AutomationProperties.Name="Сбросить DNS на DHCP">
+                                <TextBlock Text="Сбросить DNS" FontSize="12" />
+                            </Button>
+                        </Grid>
                     </StackPanel>
                 </Border>
 
