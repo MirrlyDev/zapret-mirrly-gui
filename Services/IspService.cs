@@ -48,7 +48,7 @@ public static class IspService
         {
             Timeout = TimeSpan.FromSeconds(3.5)
         };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretMirrlyGUI/2.2.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretMirrlyGUI/2.2.1");
         return client;
     }
 

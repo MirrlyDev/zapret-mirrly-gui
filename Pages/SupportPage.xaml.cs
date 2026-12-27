@@ -22,7 +22,7 @@ public sealed partial class SupportPage : Page
         if (!File.Exists(qrPath))
             qrPath = Path.Combine(AppContext.BaseDirectory, "Assets", "cloudtips-qr-code.png");
         if (File.Exists(qrPath))
-            QrCodeImage.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(qrPath));
+            QrCodeImage.Source = AssetsExtractor.LoadBitmapWithoutFileLock(qrPath);
 
         LoadEcoIcon(EcoIcon_proxy, assetsPath, "app_proxy.png");
         LoadEcoIcon(EcoIcon_mirrlygram, assetsPath, "app_mirrlygram.png");
@@ -39,7 +39,7 @@ public sealed partial class SupportPage : Page
         if (!File.Exists(path))
             path = Path.Combine(AppContext.BaseDirectory, "Assets", fileName);
         if (File.Exists(path))
-            target.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(path));
+            target.Source = AssetsExtractor.LoadBitmapWithoutFileLock(path);
     }
 
     private void Page_Loaded(object sender, RoutedEventArgs e)

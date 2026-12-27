@@ -107,7 +107,7 @@ public sealed partial class MainWindow : Window
         if (!File.Exists(logoPath))
             logoPath = Path.Combine(AppContext.BaseDirectory, "Assets", "SidebarLogoNav.png");
         if (File.Exists(logoPath))
-            SidebarLogo.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(logoPath));
+            SidebarLogo.Source = AssetsExtractor.LoadBitmapWithoutFileLock(logoPath);
 
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
@@ -1008,38 +1008,28 @@ public sealed partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(changelog))
         {
             changelog = LocalizationService.T(
-                @"### Zapret Mirrly GUI v2.2.0
+                @"### Zapret Mirrly GUI v2.2.1
 
-Изменения по сравнению с v2.1.5:
-• **Автозапуск без UAC и первый запуск**:
-  - Автозапуск перенесён в Планировщик заданий Windows (задача при входе с повышенными правами без запроса UAC).
-  - Добавлено окно первичной настройки автозапуска, сворачивания в трей и автоподключения обхода.
-• **DNS и DoH по выбранному адаптеру (#20–#23)**:
-  - Настройка и сброс DNS/DoH выполняются только на выбранном адаптере с резервной копией, проверкой кода выхода команд и честной проверкой DoH.
-• **Диагностика и тестирование стратегий (#24–#27)**:
-  - Убрана подстановка фиктивного пинга 45 мс, унифицирован расчёт лучшей стратегии, добавлена блокировка параллельных запусков и строгая проверка HTTP-кодов.
-• **Списки, ядро и устойчивость работы (#15–#19, #28, #38, #40)**:
-  - Атомарное сохранение списков, изоляция ошибок чтения, блокировка редактора на время записи, безопасная очистка hosts, резервное копирование при переустановке, сохранение пользовательских .bat, проверка запуска службы и безопасный ввод/вывод процессов.
-• **Обновления, приватность, логи и установщик (#12, #29–#37, #39, #41)**:
-  - Отключение автопроверки обновлений реально блокирует сетевые запросы, ошибки отображаются явно, добавлены SemVer-каналы (`stable`/`prerelease`) и валидация ZIP-бэкапов.
-  - Добавлен переключатель автоопределения провайдера (`AutoDetectIsp`) и структурированный журнал `AppLogger` вместо пустых блоков catch.
-  - Установщик получил транзакционную установку с откатом, сохранение настроек автозапуска при обновлении и строгую деинсталляцию по манифесту.",
-                @"### Zapret Mirrly GUI v2.2.0
+Изменения по сравнению с v2.2.0:
+• **Исправление пропажи пресетов и поиска папки `zapret`**:
+  - Убрано преждевременное удаление штатных `.bat` до перезаписи UI-ресурсов; ошибки блокировки файлов иконок/PNG больше не прерывают распаковку `zapret.zip`.
+  - Изображения (`SidebarLogoNav.png`, QR-код, иконки экосистемы) загружаются из памяти без удержания блокировки файла на диске.
+  - `ExtractEverythingIfNeeded()` теперь проверяет наличие `service.bat` и пресетов `*.bat`, а `FindZapretRoot()` не захватывает посторонние родительские каталоги вроде `C:\zapret`.
+• **Синхронизация с Flowseal `88eb5d4` (`zapret2 v1.0.9`)**:
+  - Обновлены `bin/winws2.exe` (`v1.0.9`), `lua/zapret-antidpi.lua`, `lua/zapret-lib.lua`, `service.bat` и `utils/test zapret.ps1`.
+  - Профиль `YouTube WS` переведён на встроенный `wssize_fixer` (устаревший `lua/wssize-compensate.lua` удаляется при обновлении и staging службы).
+  - Добавлена остановка DPI-теста при пустом списке целей и проверка `OneDriveConsumer`/`OneDriveCommercial`.",
+                @"### Zapret Mirrly GUI v2.2.1
 
-Changes since v2.1.5:
-• **UAC-free autostart and first-run onboarding**:
-  - Logon autostart uses Windows Task Scheduler (`Highest` level, no UAC prompt).
-  - Added first-run onboarding modal for autostart, tray mode, and bypass auto-connect.
-• **Per-adapter DNS and DoH (#20–#23)**:
-  - DNS/DoH changes target only the selected adapter with backup restore, strict command verification, and accurate DoH checks.
-• **Diagnostics and strategy testing (#24–#27)**:
-  - Removed hardcoded 45 ms ping fallback, unified strategy scoring, added a single-flight diagnostic lock, and enforced HTTP status checks.
-• **Lists, core, and process hardening (#15–#19, #28, #38, #40)**:
-  - Atomic list saves, load-error isolation, save-time editor lock, safe hosts cleanup, reinstall backup, custom `.bat` preservation, real service start verification, and safe process IO.
-• **Updates, privacy, logging, and installer (#12, #29–#37, #39, #41)**:
-  - Disabling auto-check suppresses network requests, update errors surface explicitly, added SemVer channels (`stable`/`prerelease`) and ZIP import validation.
-  - Added `AutoDetectIsp` privacy toggle and structured `AppLogger` replacing silent catch blocks.
-  - Added transactional installer staging/rollback, autostart preservation on upgrade, and strict manifest-only uninstall.");
+Changes since v2.2.0:
+• **Fixed missing presets and `zapret` root detection**:
+  - Deferred legacy `.bat` cleanup until the embedded `zapret.zip` resource is confirmed present and after safe UI asset extraction so locked icons/PNGs can never abort core extraction.
+  - Loaded extracted PNG assets from memory to avoid holding disk file locks (`SidebarLogoNav.png`, QR code, ecosystem icons).
+  - `ExtractEverythingIfNeeded()` now verifies `service.bat` and preset `*.bat` files exist, and `FindZapretRoot()` no longer walks arbitrary parent directories such as `C:\zapret`.
+• **Synced with Flowseal `88eb5d4` (`zapret2 v1.0.9`)**:
+  - Updated `bin/winws2.exe` (`v1.0.9`), `lua/zapret-antidpi.lua`, `lua/zapret-lib.lua`, `service.bat`, and `utils/test zapret.ps1`.
+  - Switched `YouTube WS` to built-in `wssize_fixer` and removed obsolete `lua/wssize-compensate.lua` during upgrade and service staging.
+  - Added empty DPI-target abort guard and `OneDriveConsumer`/`OneDriveCommercial` checks.");
         }
 
         ShowVersionModal(

@@ -15,7 +15,7 @@ namespace ZapretMirrlyGUI.Services;
 
 public static class ZapretService
 {
-    private const string PinnedFlowsealCommit = "7c8937de28e0cf6534e565f2ee3820450018e7f0";
+    private const string PinnedFlowsealCommit = "88eb5d4a216c6d68ca3acd23a331038b52d3b889";
     private const string ExpectedIpsetSha256 = "3CC04A2921AB490134C68B6609612F49CA7F69524AD3DDD4C144AFC6C3E6CA59";
     private const string ExpectedHostsSha256 = "F0AD6AF666C8642003E2C5F4F9B181E99BE95DCF15693572ECCEE4D39A3A86C0";
 
@@ -202,48 +202,73 @@ public static class ZapretService
         return res.StdOut;
     }
 
-    public static string FindZapretRoot()
+    internal static bool IsValidZapretRoot(string? dir)
     {
-        if (!SettingsManager.Instance.UseAutoPaths)
-        {
-            var customRoot = SettingsManager.Instance.CustomZapretRoot;
-            if (!string.IsNullOrWhiteSpace(customRoot) && Directory.Exists(customRoot))
-            {
-                return customRoot;
-            }
-        }
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir))
+            return false;
 
-        var exePath = Environment.ProcessPath;
-        var exeDir = string.IsNullOrEmpty(exePath) ? AppContext.BaseDirectory : Path.GetDirectoryName(exePath);
+        return File.Exists(Path.Combine(dir, "bin", "winws2.exe")) &&
+               AssetsExtractor.HasAnyPresetBatFiles(dir);
+    }
+
+    internal static string FindZapretRootCore(
+        bool useAutoPaths,
+        string? customRoot,
+        string? exeDir,
+        string appDataZapretPath)
+    {
+        if (!useAutoPaths && !string.IsNullOrWhiteSpace(customRoot) && Directory.Exists(customRoot))
+        {
+            return customRoot;
+        }
 
         if (!string.IsNullOrEmpty(exeDir))
         {
             var localCandidate = Path.Combine(exeDir, "zapret");
-            if (Directory.Exists(localCandidate))
+            if (IsValidZapretRoot(localCandidate))
             {
                 return localCandidate;
             }
+
+            // Walk ancestors ONLY inside a .NET development build output tree (bin\Debug or bin\Release)
+            // matching a repo root with ZapretMirrlyGUI.csproj — never capture arbitrary user dirs like C:\zapret.
+            bool isDevBuildOutput =
+                exeDir.Contains(@"\bin\Debug", StringComparison.OrdinalIgnoreCase) ||
+                exeDir.Contains(@"\bin\Release", StringComparison.OrdinalIgnoreCase) ||
+                exeDir.Contains("/bin/Debug", StringComparison.OrdinalIgnoreCase) ||
+                exeDir.Contains("/bin/Release", StringComparison.OrdinalIgnoreCase);
+
+            if (isDevBuildOutput)
+            {
+                var current = exeDir;
+                while (!string.IsNullOrEmpty(current))
+                {
+                    if (File.Exists(Path.Combine(current, "ZapretMirrlyGUI.csproj")))
+                    {
+                        var devCandidate = Path.Combine(current, "zapret");
+                        if (IsValidZapretRoot(devCandidate))
+                            return devCandidate;
+                        break;
+                    }
+                    var parent = Directory.GetParent(current)?.FullName;
+                    if (parent == current) break;
+                    current = parent;
+                }
+            }
         }
 
-        var current = exeDir;
-        while (!string.IsNullOrEmpty(current))
-        {
-            var candidate = Path.Combine(current, "zapret");
-            if (Directory.Exists(candidate))
-                return candidate;
-            var parent = Directory.GetParent(current)?.FullName;
-            if (parent == current) break;
-            current = parent;
-        }
+        return appDataZapretPath;
+    }
 
-        var appDataPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZapretMirrlyGUI", "zapret");
-        if (Directory.Exists(appDataPath))
-        {
-            return appDataPath;
-        }
-
-        var fallback = exeDir ?? AppContext.BaseDirectory;
-        return Path.Combine(fallback, "zapret");
+    public static string FindZapretRoot()
+    {
+        var exePath = Environment.ProcessPath;
+        var exeDir = string.IsNullOrEmpty(exePath) ? AppContext.BaseDirectory : Path.GetDirectoryName(exePath);
+        return FindZapretRootCore(
+            SettingsManager.Instance.UseAutoPaths,
+            SettingsManager.Instance.CustomZapretRoot,
+            exeDir,
+            AssetsExtractor.GetZapretPath());
     }
 
     public static string FindListsDirectory()
@@ -1306,7 +1331,7 @@ public static class ZapretService
         {
             Timeout = timeout
         };
-        client.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretMirrlyGUI/2.2.0");
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretMirrlyGUI/2.2.1");
         return client;
     }
 

@@ -85,13 +85,13 @@ public static class LocalizationService
         ["Тестирование стратегий и системные проверки"] = "Strategy testing and system checks",
         ["Версия актуальна"] = "Up to date",
         ["Приложение актуально"] = "Application is up to date",
-        ["Установлена последняя версия Zapret Mirrly GUI (v2.2.0)."] = "You have the latest version of Zapret Mirrly GUI (v2.2.0).",
+        ["Установлена последняя версия Zapret Mirrly GUI (v2.2.1)."] = "You have the latest version of Zapret Mirrly GUI (v2.2.1).",
         ["Поддержать"] = "Support",
         ["Поддержка разработки и авторы компонентов"] = "Support development and component authors",
         ["Настройки"] = "Settings",
         ["Параметры приложения, фильтров и обновлений"] = "Application, filter, and update settings",
-        ["Что нового в v2.2.0"] = "What is new in v2.2.0",
-        ["Версия 2.2.0"] = "Version 2.2.0",
+        ["Что нового в v2.2.1"] = "What is new in v2.2.1",
+        ["Версия 2.2.1"] = "Version 2.2.1",
 
         // Tray Window
         ["Доступно обновление"] = "Update available",
@@ -343,8 +343,8 @@ public static class LocalizationService
         ["Сайт"] = "Website",
         ["Единый официальный портал всех проектов, релизов и документации экосистемы MirrlyDev."] = "Unified official portal for all projects, releases, and docs in the MirrlyDev ecosystem.",
         ["Автор: joycecurcirt539-dot"] = "Author: joycecurcirt539-dot",
-        ["Zapret Mirrly GUI v2.2.0 — оболочка для winws2 (Flowseal v2.0) и mirrlyengine."] = "Zapret Mirrly GUI v2.2.0 — shell for winws2 (Flowseal v2.0) and mirrlyengine.",
-        ["Zapret Mirrly GUI v2.2.0  •  Flowseal zapret2 + mirrlyengine"] = "Zapret Mirrly GUI v2.2.0  •  Flowseal zapret2 + mirrlyengine",
+        ["Zapret Mirrly GUI v2.2.1 — оболочка для winws2 (Flowseal v2.0) и mirrlyengine."] = "Zapret Mirrly GUI v2.2.1 — shell for winws2 (Flowseal v2.0) and mirrlyengine.",
+        ["Zapret Mirrly GUI v2.2.1  •  Flowseal zapret2 + mirrlyengine"] = "Zapret Mirrly GUI v2.2.1  •  Flowseal zapret2 + mirrlyengine",
 
         // SettingsPage — Global HotKeys
         ["ГОРЯЧИЕ КЛАВИШИ"] = "GLOBAL HOTKEYS",

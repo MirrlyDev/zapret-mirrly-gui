@@ -250,6 +250,7 @@ public sealed partial class SettingsPage : Page
             RefreshHotKeysUiState();
 
             RefreshDnsAdaptersAndState(selectProviderFromSettings: true);
+            UpdateGameFilterIpsetWarning();
         }
         finally
         {
@@ -267,6 +268,7 @@ public sealed partial class SettingsPage : Page
             UpdateServiceStatusInSettings();
             RefreshHotKeysUiState();
             RefreshDnsLocalizedLabels();
+            UpdateGameFilterIpsetWarning();
             if (AppUpdateService.LastCheckResult != null)
             {
                 ApplyGuiUpdateResultToUi(AppUpdateService.LastCheckResult);
@@ -912,6 +914,23 @@ public sealed partial class SettingsPage : Page
             string targetIpset = IpsetLoadedRadio.IsChecked == true ? "loaded"
                 : IpsetNoneRadio.IsChecked == true ? "none" : "any";
             bool ipsetOk = PresetManager.SetIpsetMode(targetIpset);
+            if (!ipsetOk)
+            {
+                bool prevLoading = _isLoading;
+                _isLoading = true;
+                try
+                {
+                    string actualIpset = PresetManager.GetIpsetStatus();
+                    if (actualIpset == "loaded") IpsetLoadedRadio.IsChecked = true;
+                    else if (actualIpset == "any") IpsetAnyRadio.IsChecked = true;
+                    else IpsetNoneRadio.IsChecked = true;
+                }
+                finally
+                {
+                    _isLoading = prevLoading;
+                }
+                UpdateGameFilterIpsetWarning();
+            }
 
             var updateCheckFile = Path.Combine(root, "utils", "check_updates.enabled");
             if (AutoUpdateToggle.IsOn)
@@ -1385,8 +1404,38 @@ public sealed partial class SettingsPage : Page
         badgeText.Foreground = ThemeTokens.GetBrush("StatusNeutralBrush");
     }
 
-    private void GameRadio_Checked(object sender, RoutedEventArgs e) { }
-    private void IpsetRadio_Checked(object sender, RoutedEventArgs e) { }
+    private void UpdateGameFilterIpsetWarning()
+    {
+        if (GameFilterIpsetWarningBorder == null || GameFilterIpsetWarningText == null)
+            return;
+
+        bool gfEnabled = GameAllRadio?.IsChecked == true ||
+                         GameTcpRadio?.IsChecked == true ||
+                         GameUdpRadio?.IsChecked == true;
+        bool ipsetNone = IpsetNoneRadio?.IsChecked == true;
+
+        if (gfEnabled && ipsetNone)
+        {
+            GameFilterIpsetWarningText.Text = LocalizationService.T(
+                "Игровой фильтр не перехватывает трафик при режиме IPSet = none. Переключите IPSet на loaded (и обновите ipset-all.txt) или any.",
+                "Game Filter has no effect when IPSet is set to none. Switch IPSet to loaded (and update ipset-all.txt) or any.");
+            GameFilterIpsetWarningBorder.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            GameFilterIpsetWarningBorder.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void GameRadio_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!_isLoading) UpdateGameFilterIpsetWarning();
+    }
+
+    private void IpsetRadio_Checked(object sender, RoutedEventArgs e)
+    {
+        if (!_isLoading) UpdateGameFilterIpsetWarning();
+    }
 
     private void AppLanguageComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {

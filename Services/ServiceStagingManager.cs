@@ -183,7 +183,14 @@ public static class ServiceStagingManager
                 ApplyHardenedDirectoryAcl(sub);
             }
 
-            // 1. Extract clean bin/* and lua/* directly from embedded zapret.zip
+            // 1. Remove obsolete Lua scripts and extract clean bin/* and lua/* directly from embedded zapret.zip
+            var staleWssizeCompensate = Path.Combine(luaDir, "wssize-compensate.lua");
+            if (File.Exists(staleWssizeCompensate))
+            {
+                AssertNotReparsePoint(staleWssizeCompensate);
+                File.Delete(staleWssizeCompensate);
+            }
+
             var assembly = Assembly.GetExecutingAssembly();
             using (var stream = assembly.GetManifestResourceStream(EmbeddedZapretResource)
                 ?? throw new InvalidOperationException($"Встроенный ресурс {EmbeddedZapretResource} не найден."))

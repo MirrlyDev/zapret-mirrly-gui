@@ -15,7 +15,7 @@
 [![Zapret Engine](https://img.shields.io/badge/zapret2-Flowseal_v2.0.0-1E293B?logo=github&logoColor=F5A623)](https://github.com/Flowseal/zapret-discord-youtube)
 [![mirrlyengine](https://img.shields.io/badge/Proxy-Mirrlyengine_V6_(Rust)-1E293B?logo=rust&logoColor=DEA584)](https://github.com/MirrlyDev/mirrlyengine)
 <br/>
-[![Version](https://img.shields.io/badge/Релиз-v2.2.0-1E293B?logo=github&logoColor=00E676)](https://github.com/MirrlyDev/zapret-mirrly-gui/releases)
+[![Version](https://img.shields.io/badge/Релиз-v2.2.1-1E293B?logo=github&logoColor=00E676)](https://github.com/MirrlyDev/zapret-mirrly-gui/releases)
 [![Language](https://img.shields.io/badge/Язык-RU_%7C_EN-1E293B?logo=translate&logoColor=26A5E4)](Services/LocalizationService.cs)
 [![Genesis](https://img.shields.io/badge/Генезис-20.07.2026-1E293B?logo=git&logoColor=00E676)](CHANGELOG.md)
 [![Downloads](https://img.shields.io/github/downloads/MirrlyDev/zapret-mirrly-gui/total?color=1E293B&logo=github&logoColor=0088CC)](https://github.com/MirrlyDev/zapret-mirrly-gui/releases)
@@ -240,7 +240,7 @@ flowchart TD
 * **Надёжное подключение клиента (`TelegramLinkLauncher`):** 5-ступенчатое открытие `tg://proxy` / `tg://socks` — сначала прямая передача запущенному клиенту (`Telegram`, `AyuGram`, `Velogram`, `Kotatogram`, `64Gram`, `MaterialGram`, `exteraGram`), затем системный обработчик `tg://`, сканирование реестра, стандартные каталоги установки, резервный переход на `https://t.me/...` и копирование ссылки в буфер при ошибке.
 
 ### Ядро DPI-обхода (`Flowseal zapret2 v2.0.0`)
-* **Переход на `winws2.exe` и Lua:** десинхронизация через `zapret-lib.lua`, `zapret-antidpi.lua`, `blobs.lua`, `quic-upgrade.lua`, `wssize-compensate.lua` и `wssize-retry.lua`.
+* **Переход на `winws2.exe` и Lua:** десинхронизация через `zapret-lib.lua`, `zapret-antidpi.lua` (включая встроенный `wssize_fixer`), `blobs.lua`, `quic-upgrade.lua` и `wssize-retry.lua`.
 * **Гибкая настройка фильтров:** управление `YouTube WS` (`disabled`, `ws-fake`, `ws-disorder`, `ws-disorder2`), выбор пользовательских TCP/UDP-портов для `GameFilter` и замена активных UDP-фейков (`ACTIVE_DISCORD_UDP.bin`, `ACTIVE_GAME_UDP.bin`).
 * **Удалённые обновления списков:** обновление `.service/ipset-service.txt` и `.service/hosts` привязано к неизменяемому commit SHA с обязательной проверкой `SHA-256` и валидацией содержимого.
 
@@ -481,6 +481,7 @@ dotnet publish ZapretMirrlyGUI.csproj `
 | **`v2.1.0`** (17.12.2026) | Установщик Setup и горячие клавиши | Создан фирменный GUI-установщик и деинсталлятор (`ZapretMirrlyGUI-Setup.exe`) с проверкой Windows 10 1809+ x64, автоустановкой VC++ Redistributable x64 и распакованным развёртыванием; добавлена настройка глобальных горячих клавиш в UI и лог сбоев запуска в `Program.cs`. |
 | **`v2.1.1–v2.1.5`** (17–23.12.2026) | Надёжность списков, `Unigram`, `WinDivert` и `DoH` | Монохромная иконка трея, защита путей установщика, `LoopbackExempt` для Unigram UWP, виртуализация списков на 1 млн строк, исправление `TCP Timestamps`, стартовые окна прав/конфликтов, чистая выгрузка `WinDivert` и проверка подмены DNS (`NXDOMAIN`). |
 | **`v2.2.0`** (28.12.2026) | Автозапуск без UAC, DNS/DoH по адаптеру и аудит `#12`, `#15`–`#41` | Автозапуск через Task Scheduler без UAC и окно первичной настройки, выбор и восстановление DNS/DoH по адаптеру, реальный пинг и единый скоринг стратегий, атомарное сохранение списков, безопасная очистка `hosts`, SemVer-каналы обновлений, переключатель `AutoDetectIsp`, `AppLogger` и транзакционный установщик с откатом. |
+| **`v2.2.1`** (28.12.2026) | Исправление пропажи пресетов и `zapret2 v1.0.9` | Безопасная распаковка UI-ресурсов без блокировки `.bat`, загрузка PNG из памяти, проверка полноты `*.bat`, защита `FindZapretRoot()` от посторонних папок `zapret`, обновление `winws2.exe` (`v1.0.9`), переход `YouTube WS` на `wssize_fixer`, проверка пустых DPI-целей и `OneDriveConsumer`/`OneDriveCommercial`. |
 
 ---
 

@@ -54,9 +54,10 @@ public static class PresetManager
             RepairUtilsFlagFiles(root);
             var serviceBatPath = Path.Combine(root, "service.bat");
             var winws2Path = Path.Combine(root, "bin", "winws2.exe");
-            if (!File.Exists(serviceBatPath) || !File.Exists(winws2Path))
+            if (SettingsManager.Instance.UseAutoPaths &&
+                (!File.Exists(serviceBatPath) || !File.Exists(winws2Path) || !AssetsExtractor.HasAnyPresetBatFiles(root)))
             {
-                AssetsExtractor.ExtractEverythingIfNeeded(force: true);
+                AssetsExtractor.ExtractEverythingIfNeeded(force: false);
             }
         }
         catch (Exception ex)
@@ -181,7 +182,7 @@ public static class PresetManager
 
         foreach (var part in parts)
         {
-            var m = Regex.Match(part, @"^(\d+)(?:-(\d+))?$");
+            var m = Regex.Match(part, @"^([1-9]\d*)(?:-([1-9]\d*))?$");
             if (!m.Success) return false;
             if (!int.TryParse(m.Groups[1].Value, out int start) || start < 1 || start > 65535)
                 return false;
@@ -263,8 +264,8 @@ public static class PresetManager
                 break;
         }
 
-        string options = $"--wf-tcp-empty=1 --ipcache-hostname=1 --lua-init=@\"{luaPrefix}wssize-compensate.lua\" --lua-init=@\"{luaPrefix}wssize-retry.lua\"{extra}";
-        string profile = $"--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com --payload=all --in-range=-s1 --lua-desync=wssize_first_retry --lua-desync=wssize_compensate --in-range=x --lua-desync=wssize:wsize=1:scale=1 --payload=tls_client_hello {actions} --new";
+        string options = $"--wf-tcp-empty=1 --ipcache-hostname=1 --lua-init=@\"{luaPrefix}wssize-retry.lua\"{extra}";
+        string profile = $"--name=GooglevideoWS --filter-tcp=443 --hostlist-domains=googlevideo.com --payload=all --lua-desync=wssize_first_retry --lua-desync=wssize_fixer:wsize=1:scale=1 --payload=tls_client_hello {actions} --new";
 
         return (options, profile);
     }

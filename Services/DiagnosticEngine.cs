@@ -185,6 +185,20 @@ public static class DiagnosticEngine
             else
                 Log(scopedProgress, $"[INFO] Загружено DPI-целей (TCP 16-20): {dpiTargets.Count}");
 
+            if (options.TestType == "dpi" && dpiTargets.Count == 0)
+            {
+                string errMsg = LocalizationService.T(
+                    "[ERROR] Не удалось загрузить DPI-цели для тестирования. Проверьте доступ к hyperion-cs.github.io или укажите свой DPI-хост.",
+                    "[ERROR] No DPI targets to test: the DPI suite could not be loaded. Check access to hyperion-cs.github.io or specify a custom DPI host.");
+                Log(scopedProgress, errMsg, isError: true);
+                scopedProgress.Report(new DiagnosticProgressEvent(
+                    DiagnosticEventType.AllDone,
+                    LocalizationService.T("Тестирование остановлено: не загружены DPI-цели.", "Testing stopped: no DPI targets loaded."),
+                    IsError: true,
+                    ReportPath: null));
+                return;
+            }
+
             var allResults = new List<(PresetResult Result, List<string> DetailLines)>();
             var failedConfigs = new List<string>();
             string? reportPath = null;
@@ -549,7 +563,7 @@ public static class DiagnosticEngine
         {
             using var handler = new HttpClientHandler { UseProxy = false };
             using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(Math.Max(5, timeoutSec)) };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretMirrlyGUI/2.2.0");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretMirrlyGUI/2.2.1");
             var json = await client.GetStringAsync(suiteUrl, ct);
             using var doc = JsonDocument.Parse(json);
             if (doc.RootElement.ValueKind == JsonValueKind.Array)
@@ -964,7 +978,7 @@ public static class DiagnosticEngine
 
             var lines = new List<string>
             {
-                "=== ZAPRET TEST REPORT (ZapretMirrlyGUI v2.2.0) ===",
+                "=== ZAPRET TEST REPORT (ZapretMirrlyGUI v2.2.1) ===",
                 $"Zapret     : {ZapretService.GetLocalZapretVersion()}",
                 $"Started    : {startedAt.ToString("yyyy-MM-dd HH:mm:ss zzz", CultureInfo.InvariantCulture)}",
                 $"Test type  : {options.TestType}",

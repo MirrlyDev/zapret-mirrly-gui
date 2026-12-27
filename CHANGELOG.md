@@ -4,6 +4,25 @@
 
 ---
 
+## [v2.2.1] — 2026-12-28
+### Исправление пропажи пресетов и синхронизация с Flowseal `88eb5d4` (`zapret2 v1.0.9`)
+
+* **Исправление распаковки и поиска папки `zapret` (`Services\AssetsExtractor.cs`, `Services\PresetManager.cs`, `Services\ZapretService.cs`, `MainWindow.xaml.cs`, `Pages\SupportPage.xaml.cs`)**:
+  * Удаление устаревших штатных `.bat` перенесено после проверки наличия встроенного `Assets\zapret.zip` и безопасной распаковки UI-ресурсов; блокировка файлов иконок/PNG больше не прерывает распаковку ядра.
+  * `SidebarLogoNav.png`, QR-код и иконки экосистемы загружаются из памяти (`LoadBitmapWithoutFileLock`) без удержания блокировки файла на диске.
+  * Добавлена проверка полноты ядра (`IsZapretCoreComplete`, включая `service.bat` и пресеты `*.bat`), `gui_version.txt` записывается только при полном наборе файлов ядра, а `EnsureUserListsExist()` восстанавливает отсутствующие файлы с `force: false`.
+  * `FindZapretRoot()` больше не поднимается по произвольным родительским каталогам пользователя (таким как `C:\zapret`) и всегда использует канонический `%LocalAppData%\ZapretMirrlyGUI\zapret` (кроме валидной соседней папки `exeDir\zapret`, dev-сборки с `ZapretMirrlyGUI.csproj` и явного `CustomZapretRoot`).
+* **Обновление ядра и паритет с `Flowseal/zapret-discord-youtube` (`88eb5d4`, `Assets\zapret.zip`, `Services\PresetManager.cs`, `Services\ServiceStagingManager.cs`, `Services\DiagnosticEngine.cs`, `Services\SystemDiagnosticsService.cs`)**:
+  * Обновлены `bin/winws2.exe` (`zapret2 v1.0.9`), `lua/zapret-antidpi.lua`, `lua/zapret-lib.lua`, `service.bat` и `utils/test zapret.ps1`; `PinnedFlowsealCommit` обновлён до `88eb5d4a216c6d68ca3acd23a331038b52d3b889`.
+  * Профиль `YouTube WS` переведён на встроенный `wssize_fixer:wsize=1:scale=1`; устаревший `lua/wssize-compensate.lua` удалён из архива и очищается при обновлении и staging службы.
+  * Добавлена остановка DPI-теста при пустом списке целей и проверка `OneDriveConsumer` / `OneDriveCommercial` в системной диагностике.
+* **Улучшения `Game Filter` и `IPSet` (`Pages\SettingsPage.xaml`, `Pages\SettingsPage.xaml.cs`, `Services\PresetManager.cs`)**:
+  * Добавлено встроенное предупреждение в карточке `Game Filter`, если фильтр включён при режиме `IPSet = none`.
+  * Ужесточена валидация пользовательских диапазонов портов (запрещены ведущие нули, в соответствии с `service.bat`).
+  * Добавлен возврат радиокнопки `IPSet` к фактическому состоянию при попытке включить `loaded` без существующего `ipset-all.txt.backup`.
+
+---
+
 ## [v2.2.0] — 2026-12-28
 ### Автозапуск без UAC, DNS/DoH по адаптеру, транзакционный установщик и исправления #12, #15–#41
 

@@ -127,7 +127,116 @@ public static class AssetsExtractor
         }
     }
 
-    public static void ExtractEverythingIfNeeded(bool force = false)
+    public static bool HasAnyPresetBatFiles(string? zapretDir)
+    {
+        if (string.IsNullOrWhiteSpace(zapretDir) || !Directory.Exists(zapretDir))
+            return false;
+
+        try
+        {
+            return Directory.EnumerateFiles(zapretDir, "*.bat")
+                .Select(Path.GetFileName)
+                .Any(name => !string.IsNullOrEmpty(name) &&
+                             !name.StartsWith("service", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("AssetsExtractor", $"Не удалось проверить наличие .bat пресетов в {zapretDir}", ex);
+            return false;
+        }
+    }
+
+    public static bool IsZapretCoreComplete(string? zapretDir)
+    {
+        if (string.IsNullOrWhiteSpace(zapretDir) || !Directory.Exists(zapretDir))
+            return false;
+
+        return File.Exists(Path.Combine(zapretDir, "bin", "winws2.exe")) &&
+               File.Exists(Path.Combine(zapretDir, "lua", "blobs.lua")) &&
+               File.Exists(Path.Combine(zapretDir, "service.bat")) &&
+               HasAnyPresetBatFiles(zapretDir);
+    }
+
+    public static Microsoft.UI.Xaml.Media.Imaging.BitmapImage? LoadBitmapWithoutFileLock(string filePath)
+    {
+        if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath))
+            return null;
+
+        try
+        {
+            byte[] bytes = File.ReadAllBytes(filePath);
+            using var ms = new MemoryStream(bytes);
+            var bmp = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
+            bmp.SetSource(ms.AsRandomAccessStream());
+            return bmp;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("AssetsExtractor", $"Не удалось загрузить изображение из памяти ({filePath}), откат на URI", ex);
+            try
+            {
+                return new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(filePath));
+            }
+            catch (Exception fallbackEx)
+            {
+                AppLogger.Warn("AssetsExtractor", $"Не удалось загрузить изображение по URI ({filePath})", fallbackEx);
+                return null;
+            }
+        }
+    }
+
+    internal static bool ExtractUiAssetBytesSafe(byte[] bytes, string destPath, bool overwrite)
+    {
+        try
+        {
+            if (File.Exists(destPath))
+            {
+                if (!overwrite)
+                    return false;
+
+                try
+                {
+                    var info = new FileInfo(destPath);
+                    if (info.Length == bytes.Length && File.ReadAllBytes(destPath).AsSpan().SequenceEqual(bytes))
+                        return false;
+                }
+                catch (Exception readEx)
+                {
+                    AppLogger.Debug("AssetsExtractor", $"Не удалось сравнить существующий UI-ресурс {Path.GetFileName(destPath)}", readEx);
+                }
+            }
+
+            string? parent = Path.GetDirectoryName(destPath);
+            if (!string.IsNullOrEmpty(parent))
+                Directory.CreateDirectory(parent);
+
+            File.WriteAllBytes(destPath, bytes);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("AssetsExtractor", $"Не удалось обновить UI-ресурс {Path.GetFileName(destPath)}", ex);
+            return false;
+        }
+    }
+
+    private static void ExtractUiAssetSafe(Assembly assembly, string resourceName, string destPath, bool overwrite)
+    {
+        try
+        {
+            using var stream = assembly.GetManifestResourceStream(resourceName);
+            if (stream == null) return;
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            ExtractUiAssetBytesSafe(ms.ToArray(), destPath, overwrite);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("AssetsExtractor", $"Не удалось прочитать встроенный UI-ресурс {resourceName}", ex);
+        }
+    }
+
+    public static void ExtractEverythingIfNeeded(bool force = false, bool throwOnExtractErrors = false)
     {
         var appDataRoot = GetAppDataRoot();
         if (!Directory.Exists(appDataRoot))
@@ -162,14 +271,9 @@ public static class AssetsExtractor
         var zapretListsDir = Path.Combine(zapretDir, "lists");
         bool hadExistingLists = DirectoryHasAnyTxtLists(activeListsDir) || DirectoryHasAnyTxtLists(zapretListsDir);
 
-        if (versionChanged || force)
-        {
-            CleanupLegacyZapretFiles(appDataRoot);
-        }
-
         var assembly = Assembly.GetExecutingAssembly();
 
-        // 1. Extract UI Assets
+        // 1. Extract UI Assets (never throw or block core zapret extraction if an icon/PNG is locked)
         var assetsDir = GetAssetsPath();
         Directory.CreateDirectory(assetsDir);
 
@@ -177,35 +281,47 @@ public static class AssetsExtractor
         foreach (var asset in assets)
         {
             string destPath = Path.Combine(assetsDir, asset);
-            if (!File.Exists(destPath) || versionChanged || force)
-            {
-                string resourceName = $"ZapretMirrlyGUI.Assets.{asset}";
-                using var stream = assembly.GetManifestResourceStream(resourceName);
-                if (stream != null)
-                {
-                    using var fileStream = File.Create(destPath);
-                    stream.CopyTo(fileStream);
-                }
-            }
+            string resourceName = $"ZapretMirrlyGUI.Assets.{asset}";
+            ExtractUiAssetSafe(assembly, resourceName, destPath, overwrite: versionChanged || force);
         }
 
         // 2. Extract mirrlyengine.dll native binary
         ExtractMirrlyEngineDll(assembly, versionChanged || force);
 
         // 3. Extract Zapret archive without overwriting any existing lists before user choice
-        var winws2Path = Path.Combine(zapretDir, "bin", "winws2.exe");
-        var luaBlobsPath = Path.Combine(zapretDir, "lua", "blobs.lua");
+        bool needsZapretExtract = !IsZapretCoreComplete(zapretDir) || versionChanged || force;
+        string staleWssizeCompensate = Path.Combine(zapretDir, "lua", "wssize-compensate.lua");
 
-        if (!Directory.Exists(zapretDir) || !File.Exists(winws2Path) || !File.Exists(luaBlobsPath) || versionChanged || force)
+        if (needsZapretExtract)
         {
-            ExtractZapretArchive(
-                assembly,
-                zapretDir,
-                overwriteSystemLists: false,
-                overwriteUserLists: false,
-                preserveUtilsFlags: !force,
-                throwOnErrors: force);
-            SavePersistedManagedBatNames(appDataRoot, GetBundledBatNames(assembly));
+            bool hasEmbeddedZapret = assembly.GetManifestResourceInfo(EmbeddedZapretResource) != null;
+            if (!hasEmbeddedZapret)
+            {
+                if (throwOnExtractErrors)
+                    throw new InvalidOperationException($"Встроенный ресурс {EmbeddedZapretResource} не найден.");
+                ZapretService.LogExternal($"[ASSETS ERROR] Встроенный ресурс {EmbeddedZapretResource} не найден.");
+            }
+            else
+            {
+                if (versionChanged || force)
+                {
+                    CleanupLegacyZapretFiles(appDataRoot);
+                }
+
+                ExtractZapretArchive(
+                    assembly,
+                    zapretDir,
+                    overwriteSystemLists: false,
+                    overwriteUserLists: false,
+                    preserveUtilsFlags: !force,
+                    throwOnErrors: throwOnExtractErrors);
+                SavePersistedManagedBatNames(appDataRoot, GetBundledBatNames(assembly));
+            }
+        }
+        else if (File.Exists(staleWssizeCompensate))
+        {
+            try { File.Delete(staleWssizeCompensate); }
+            catch (Exception ex) { ZapretService.LogExternal($"[ASSETS WARNING] Не удалось удалить устаревший {staleWssizeCompensate}: {ex.Message}"); }
         }
 
         // 4. Heal any existing CR-only or BOM-corrupted list and utils flag files without touching user content
@@ -241,7 +357,7 @@ public static class AssetsExtractor
             SettingsManager.Save();
         }
 
-        if (versionChanged || force)
+        if ((versionChanged || force) && IsZapretCoreComplete(zapretDir))
         {
             try
             {
@@ -695,6 +811,13 @@ public static class AssetsExtractor
                 catch (Exception ex) { ZapretService.LogExternal($"[ASSETS WARNING] Не удалось удалить {legacyWinws}: {ex.Message}"); }
             }
 
+            var legacyWssizeCompensate = Path.Combine(zapretDir, "lua", "wssize-compensate.lua");
+            if (File.Exists(legacyWssizeCompensate))
+            {
+                try { File.Delete(legacyWssizeCompensate); }
+                catch (Exception ex) { ZapretService.LogExternal($"[ASSETS WARNING] Не удалось удалить {legacyWssizeCompensate}: {ex.Message}"); }
+            }
+
             // Remove only known stock/legacy bat files in extracted zapret root; preserve user-created .bat files.
             if (Directory.Exists(zapretDir))
             {
@@ -1016,7 +1139,7 @@ public static class AssetsExtractor
                 ZapretService.StopBypass();
                 System.Threading.Thread.Sleep(800);
             },
-            extractCoreAction: () => ExtractEverythingIfNeeded(force: true),
+            extractCoreAction: () => ExtractEverythingIfNeeded(force: true, throwOnExtractErrors: true),
             syncServiceListsAction: () =>
             {
                 return ServiceStagingManager.SyncListsIfServiceInstalled(out var syncErr) ? null : syncErr;

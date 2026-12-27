@@ -628,10 +628,12 @@ public static class SystemDiagnosticsService
                     : LocalizationService.T("Путь не содержит кириллических символов.", "Path contains no Cyrillic characters.")));
             logs.Add(hasCyrillic ? $"[WARN] Cyrillic path: {root}" : "[PASS] Path check passed.");
 
-            // 3. OneDrive folder check
-            string? oneDrive = Environment.GetEnvironmentVariable("OneDrive");
-            bool inOneDrive = !string.IsNullOrWhiteSpace(oneDrive) &&
-                              (root.TrimEnd('\\') + "\\").StartsWith(oneDrive.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase);
+            // 3. OneDrive folder check (personal, consumer, work/school — Flowseal d3c6c47 parity)
+            bool inOneDrive = IsPathInsideOneDrive(
+                root,
+                Environment.GetEnvironmentVariable("OneDrive"),
+                Environment.GetEnvironmentVariable("OneDriveConsumer"),
+                Environment.GetEnvironmentVariable("OneDriveCommercial"));
             checks.Add(new SystemCheckItem(
                 "onedrive",
                 LocalizationService.T("Расположение вне папки OneDrive", "Outside OneDrive folder"),
@@ -1133,6 +1135,25 @@ public static class SystemDiagnosticsService
             }
         }
         return matches.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    internal static bool IsPathInsideOneDrive(string? path, params string?[] oneDriveRoots)
+    {
+        if (string.IsNullOrWhiteSpace(path) || oneDriveRoots == null)
+            return false;
+
+        string normalizedPath = path.Replace('/', '\\').TrimEnd('\\') + "\\";
+        foreach (var rawRoot in oneDriveRoots)
+        {
+            if (string.IsNullOrWhiteSpace(rawRoot))
+                continue;
+
+            string normalizedRoot = rawRoot.Replace('/', '\\').TrimEnd('\\') + "\\";
+            if (normalizedPath.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+
+        return false;
     }
 
     private static bool CheckTcpTimestamps()

@@ -400,6 +400,19 @@
                                         <TextBox Grid.Column="1" x:Name="GameCustomUdpPortsBox" PlaceholderText="UDP: 1024-65535" Style="{StaticResource MirrlyTextBoxStyle}" FontFamily="Consolas" AutomationProperties.Name="Порт UDP для игр" />
                                     </Grid>
                                 </StackPanel>
+
+                                <Border x:Name="GameFilterIpsetWarningBorder"
+                                        Visibility="Collapsed"
+                                        Background="{ThemeResource StatusWarningBgBrush}"
+                                        BorderBrush="{ThemeResource StatusWarningBorderBrush}"
+                                        BorderThickness="1"
+                                        CornerRadius="8"
+                                        Padding="10,8">
+                                    <TextBlock x:Name="GameFilterIpsetWarningText"
+                                               Style="{StaticResource MirrlyTextSmallStyle}"
+                                               Foreground="{ThemeResource StatusWarningBrush}"
+                                               TextWrapping="Wrap" />
+                                </Border>
                             </StackPanel>
                         </Border>
 
