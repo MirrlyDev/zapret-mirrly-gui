@@ -193,6 +193,11 @@ public partial class MainWindow : Window
         DesktopShortcutCheck.Content = _ru ? "Создать ярлык на Рабочем столе" : "Create Desktop shortcut";
         StartMenuShortcutCheck.Content = _ru ? "Добавить ярлыки в меню Пуск" : "Create Start Menu shortcuts";
         RunAtStartupCheck.Content = _ru ? "Запускать вместе с Windows" : "Run at Windows startup";
+        StartMinimizedCheck.Content = _ru ? "Запускать свёрнутым в трей" : "Start minimized to tray";
+        AutoConnectDpiCheck.Content = _ru ? "Автоподключение DPI-обхода" : "Auto-connect DPI bypass";
+        AutostartOptionsHintText.Text = _ru
+            ? "Автозапуск выключен по умолчанию. Отметьте нужные пункты для тихой работы в фоне после перезагрузки ПК."
+            : "Autostart is disabled by default. Check these options for silent background operation after PC reboot.";
 
         UnsupportedTitle.Text = _ru ? "Операционная система не поддерживается" : "Unsupported Operating System";
         UnsupportedDetectedText.Text = _ru
@@ -392,6 +397,20 @@ public partial class MainWindow : Window
         Close();
     }
 
+    private void RunAtStartupCheck_Changed(object sender, RoutedEventArgs e)
+    {
+        if (StartMinimizedCheck == null || AutoConnectDpiCheck == null)
+            return;
+
+        if (RunAtStartupCheck.IsChecked == true &&
+            StartMinimizedCheck.IsChecked != true &&
+            AutoConnectDpiCheck.IsChecked != true)
+        {
+            StartMinimizedCheck.IsChecked = true;
+            AutoConnectDpiCheck.IsChecked = true;
+        }
+    }
+
     private void InstallPathBox_TextChanged(object sender, TextChangedEventArgs e)
     {
         if (_mode == ScreenMode.Welcome)
@@ -454,6 +473,7 @@ public partial class MainWindow : Window
                         Process.Start(new ProcessStartInfo
                         {
                             FileName = targetExe,
+                            Arguments = "--show-window",
                             WorkingDirectory = Path.GetDirectoryName(targetExe) ?? "",
                             UseShellExecute = true
                         });
@@ -491,7 +511,10 @@ public partial class MainWindow : Window
                 runAtStartup: RunAtStartupCheck.IsChecked == true,
                 ru: _ru,
                 progress,
-                _cts.Token);
+                _cts.Token,
+                startMinimizedToTray: StartMinimizedCheck.IsChecked == true,
+                autoConnectBypassOnStart: AutoConnectDpiCheck.IsChecked == true,
+                markAutostartOnboardingCompleted: true);
 
             _installSucceeded = ok;
             _uninstalledDone = false;

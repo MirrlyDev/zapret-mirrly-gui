@@ -7,9 +7,11 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32;
+using ZapretMirrlyGUI.Services;
 
 namespace ZapretMirrlyGUI.Setup;
 
@@ -22,8 +24,6 @@ internal static class InstallEngine
     public const string UninstallExeName = "Uninstall.exe";
     public const string InstallManifestFileName = ".zapret-mirrly-install-manifest.txt";
     public const string UninstallRegSubKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\ZapretMirrlyGUI";
-    private const string StartupRegSubKey = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
-    private const string StartupValueName = "ZapretMirrlyGUI";
     private const string PayloadResourceName = "ZapretMirrlyGUI.Setup.payload.zip";
 
     public static string GetDefaultInstallDirectory()
@@ -75,7 +75,10 @@ internal static class InstallEngine
         bool runAtStartup,
         bool ru,
         IProgress<(string Status, double Progress)> progress,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool startMinimizedToTray = false,
+        bool autoConnectBypassOnStart = false,
+        bool markAutostartOnboardingCompleted = false)
     {
         var pathCheck = SystemChecks.ValidateInstallPath(installDir, ru);
         if (!pathCheck.IsValid)
@@ -128,7 +131,8 @@ internal static class InstallEngine
             progress.Report((ru ? "Создание ярлыков и регистрация в Windows..." : "Creating shortcuts and registering app...", 92));
             CreateShortcuts(targetDir, mainExe, uninstallExe, createDesktopShortcut, createStartMenuShortcut);
             RegisterUninstallEntry(targetDir, mainExe, uninstallExe);
-            SetStartupEntry(mainExe, runAtStartup);
+            WindowsAutostartManager.TrySetAutostart(mainExe, runAtStartup, out _);
+            ApplyInitialAutostartSettings(startMinimizedToTray, autoConnectBypassOnStart, markAutostartOnboardingCompleted);
 
             progress.Report((ru ? "Настройка доступа Unigram UWP к локальному прокси..." : "Configuring Unigram UWP localhost loopback...", 96));
             SystemChecks.EnsureUnigramLoopbackExempt(ru);
@@ -385,16 +389,191 @@ internal static class InstallEngine
         catch { }
     }
 
-    private static void SetStartupEntry(string mainExe, bool enabled)
+    internal static string MergeAutostartSettingsJson(
+        string? existingJson,
+        bool startMinimizedToTray,
+        bool autoConnectBypassOnStart,
+        bool markOnboardingCompleted)
     {
+        var updates = new List<KeyValuePair<string, bool>>
+        {
+            new KeyValuePair<string, bool>("StartMinimizedToTray", startMinimizedToTray),
+            new KeyValuePair<string, bool>("AutoConnectBypassOnStart", autoConnectBypassOnStart)
+        };
+        if (markOnboardingCompleted)
+            updates.Add(new KeyValuePair<string, bool>("AutostartOnboardingCompleted", true));
+
+        string content = (existingJson ?? "").Trim();
+        if (string.IsNullOrEmpty(content) || !content.StartsWith("{", StringComparison.Ordinal) || !content.EndsWith("}", StringComparison.Ordinal))
+        {
+            var sbNew = new StringBuilder();
+            sbNew.AppendLine("{");
+            for (int i = 0; i < updates.Count; i++)
+            {
+                string val = updates[i].Value ? "true" : "false";
+                string comma = i < updates.Count - 1 ? "," : "";
+                sbNew.AppendLine($"  \"{updates[i].Key}\": {val}{comma}");
+            }
+            sbNew.Append("}");
+            return sbNew.ToString();
+        }
+
+        // Preserve all existing top-level properties verbatim; replace matching boolean keys or append missing ones.
+        foreach (var kv in updates)
+        {
+            string boolLiteral = kv.Value ? "true" : "false";
+            var match = FindTopLevelProperty(content, kv.Key);
+            if (match.Success)
+            {
+                content = content.Substring(0, match.ValueStart) + boolLiteral + content.Substring(match.ValueEnd);
+            }
+            else if (Regex.IsMatch(content, @"^\{\s*\}$"))
+            {
+                content = $"{{\n  \"{kv.Key}\": {boolLiteral}\n}}";
+            }
+            else
+            {
+                int closeIdx = content.LastIndexOf('}');
+                string before = content.Substring(0, closeIdx).TrimEnd();
+                string sep = before.EndsWith("{", StringComparison.Ordinal) || before.EndsWith(",", StringComparison.Ordinal) ? "" : ",";
+                content = $"{before}{sep}\n  \"{kv.Key}\": {boolLiteral}\n}}";
+            }
+        }
+
+        return content;
+    }
+
+    private struct JsonPropertySpan
+    {
+        public bool Success;
+        public int ValueStart;
+        public int ValueEnd;
+    }
+
+    private static JsonPropertySpan FindTopLevelProperty(string json, string propertyName)
+    {
+        int i = 0;
+        int depth = 0;
+        bool inString = false;
+        bool escaped = false;
+
+        while (i < json.Length)
+        {
+            char c = json[i];
+            if (inString)
+            {
+                if (escaped)
+                {
+                    escaped = false;
+                }
+                else if (c == '\\')
+                {
+                    escaped = true;
+                }
+                else if (c == '"')
+                {
+                    inString = false;
+                }
+                i++;
+                continue;
+            }
+
+            if (c == '{' || c == '[')
+            {
+                depth++;
+                i++;
+                continue;
+            }
+            if (c == '}' || c == ']')
+            {
+                depth--;
+                i++;
+                continue;
+            }
+            if (c == '"')
+            {
+                if (depth == 1)
+                {
+                    int strStart = i + 1;
+                    int j = strStart;
+                    bool keyEsc = false;
+                    while (j < json.Length)
+                    {
+                        if (keyEsc) { keyEsc = false; j++; continue; }
+                        if (json[j] == '\\') { keyEsc = true; j++; continue; }
+                        if (json[j] == '"') break;
+                        j++;
+                    }
+                    if (j < json.Length)
+                    {
+                        string key = json.Substring(strStart, j - strStart);
+                        int k = j + 1;
+                        while (k < json.Length && char.IsWhiteSpace(json[k])) k++;
+                        if (k < json.Length && json[k] == ':' && string.Equals(key, propertyName, StringComparison.Ordinal))
+                        {
+                            int valStart = k + 1;
+                            while (valStart < json.Length && char.IsWhiteSpace(json[valStart])) valStart++;
+                            int valEnd = valStart;
+                            if (valStart < json.Length && json[valStart] == '"')
+                            {
+                                valEnd++;
+                                bool valEsc = false;
+                                while (valEnd < json.Length)
+                                {
+                                    if (valEsc) { valEsc = false; valEnd++; continue; }
+                                    if (json[valEnd] == '\\') { valEsc = true; valEnd++; continue; }
+                                    if (json[valEnd] == '"') { valEnd++; break; }
+                                    valEnd++;
+                                }
+                            }
+                            else
+                            {
+                                while (valEnd < json.Length && json[valEnd] != ',' && json[valEnd] != '}' && !char.IsWhiteSpace(json[valEnd]))
+                                    valEnd++;
+                            }
+                            return new JsonPropertySpan { Success = true, ValueStart = valStart, ValueEnd = valEnd };
+                        }
+                        i = j + 1;
+                        continue;
+                    }
+                }
+                inString = true;
+                i++;
+                continue;
+            }
+            i++;
+        }
+
+        return default;
+    }
+
+    private static void ApplyInitialAutostartSettings(
+        bool startMinimizedToTray,
+        bool autoConnectBypassOnStart,
+        bool markOnboardingCompleted)
+    {
+        if (!markOnboardingCompleted && !startMinimizedToTray && !autoConnectBypassOnStart)
+            return;
+
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(StartupRegSubKey, writable: true);
-            if (key == null) return;
-            if (enabled)
-                key.SetValue(StartupValueName, $"\"{mainExe}\"");
-            else
-                key.DeleteValue(StartupValueName, throwOnMissingValue: false);
+            string settingsDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "ZapretMirrlyGUI");
+            string settingsPath = Path.Combine(settingsDir, "settings.json");
+
+            string? existingJson = File.Exists(settingsPath)
+                ? File.ReadAllText(settingsPath, Encoding.UTF8)
+                : null;
+
+            string outputJson = MergeAutostartSettingsJson(
+                existingJson,
+                startMinimizedToTray,
+                autoConnectBypassOnStart,
+                markOnboardingCompleted);
+
+            Directory.CreateDirectory(settingsDir);
+            File.WriteAllText(settingsPath, outputJson, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
         catch { }
     }
@@ -412,8 +591,7 @@ internal static class InstallEngine
             string smDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), AppDisplayName);
             TryDeleteDirectory(smDir);
 
-            using var runKey = Registry.CurrentUser.OpenSubKey(StartupRegSubKey, writable: true);
-            runKey?.DeleteValue(StartupValueName, throwOnMissingValue: false);
+            WindowsAutostartManager.RemoveAutostart(out _);
 
             using var hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
             hklm.DeleteSubKeyTree(UninstallRegSubKey, throwOnMissingSubKey: false);

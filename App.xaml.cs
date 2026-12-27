@@ -91,7 +91,24 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        _window = new MainWindow();
-        _window.Activate();
+        bool startHidden = ShouldStartHiddenInTray();
+        var mainWindow = new MainWindow(startHidden);
+        _window = mainWindow;
+        if (!startHidden)
+        {
+            mainWindow.ShowAndActivateFirstTime();
+        }
+    }
+
+    private static bool ShouldStartHiddenInTray()
+    {
+        if (Program.ForceShowWindow)
+            return false;
+
+        if (Program.IsAutostartLaunch || Program.IsMinimizedLaunch)
+            return true;
+
+        return SettingsManager.Instance.StartMinimizedToTray &&
+               SettingsManager.Instance.AutostartOnboardingCompleted;
     }
 }

@@ -175,9 +175,29 @@
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                                     <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
                                         <TextBlock Text="Запускать вместе с Windows" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
-                                        <TextBlock Text="Автоматический старт GUI при входе в систему" Style="{StaticResource MirrlyTextSmallStyle}" />
+                                        <TextBlock Text="Автоматический старт GUI при входе в систему (без запроса UAC)" Style="{StaticResource MirrlyTextSmallStyle}" />
                                     </StackPanel>
                                     <ToggleSwitch Grid.Column="1" x:Name="RunAtStartupToggle" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" AutomationProperties.Name="Запускать вместе с Windows" />
+                                </Grid>
+
+                                <Border Style="{StaticResource HairlineDividerStyle}" />
+
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Запускать свёрнутым в трей" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
+                                        <TextBlock Text="Скрывать главное окно в область уведомлений сразу при запуске" Style="{StaticResource MirrlyTextSmallStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch Grid.Column="1" x:Name="StartMinimizedToTrayToggle" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" AutomationProperties.Name="Запускать свёрнутым в трей" />
+                                </Grid>
+
+                                <Border Style="{StaticResource HairlineDividerStyle}" />
+
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Автоподключение DPI-обхода при запуске" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
+                                        <TextBlock Text="Автоматически запускать winws2.exe с последним пресетом (если служба Windows не активна)" Style="{StaticResource MirrlyTextSmallStyle}" />
+                                    </StackPanel>
+                                    <ToggleSwitch Grid.Column="1" x:Name="AutoConnectBypassOnStartToggle" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" AutomationProperties.Name="Автоподключение DPI-обхода при запуске" />
                                 </Grid>
 
                                 <Border Style="{StaticResource HairlineDividerStyle}" />

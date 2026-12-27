@@ -315,15 +315,25 @@ public static class ZapretService
             Log($"[SERVICE] Запуск {batchFilename} (winws2.exe, фоновый режим)...");
             Log($"[CMD] \"{winwsPath}\" {args}");
 
-            var startInfo = new ProcessStartInfo
-            {
-                FileName = winwsPath,
-                Arguments = args,
-                WorkingDirectory = Path.Combine(root, "bin"),
-                UseShellExecute = true,
-                Verb = "runas",
-                WindowStyle = ProcessWindowStyle.Hidden
-            };
+            bool isAdmin = Program.IsAdministrator();
+            var startInfo = isAdmin
+                ? new ProcessStartInfo
+                {
+                    FileName = winwsPath,
+                    Arguments = args,
+                    WorkingDirectory = Path.Combine(root, "bin"),
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }
+                : new ProcessStartInfo
+                {
+                    FileName = winwsPath,
+                    Arguments = args,
+                    WorkingDirectory = Path.Combine(root, "bin"),
+                    UseShellExecute = true,
+                    Verb = "runas",
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
 
             Process? proc = null;
             int exitLogged = 0;

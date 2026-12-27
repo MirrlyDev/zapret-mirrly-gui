@@ -27,6 +27,7 @@
 
   <ItemGroup>
     <Compile Include="..\Services\UnigramLoopbackCore.cs" Link="UnigramLoopbackCore.cs" />
+    <Compile Include="..\Services\WindowsAutostartManager.cs" Link="WindowsAutostartManager.cs" />
   </ItemGroup>
 
   <ItemGroup>

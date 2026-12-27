@@ -368,6 +368,113 @@
             </Border>
         </Grid>
 
+        <!-- First-Run Autostart Onboarding Overlay -->
+        <Grid x:Name="AutostartOnboardingOverlay" Visibility="Collapsed" Opacity="0" Background="{ThemeResource OverlayBackdropBrush}" Canvas.ZIndex="1015" KeyDown="AutostartOnboardingOverlay_KeyDown" AutomationProperties.Name="Настройка автозапуска при первом запуске">
+            <Grid.Resources>
+                <Storyboard x:Name="ShowAutostartOnboardingStoryboard">
+                    <DoubleAnimation Storyboard.TargetName="AutostartOnboardingOverlay" Storyboard.TargetProperty="Opacity" To="1.0" Duration="0:0:0.18">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="AutostartOnboardingCardScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.20">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="AutostartOnboardingCardScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.20">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="AutostartOnboardingCardTranslate" Storyboard.TargetProperty="Y" To="0" Duration="0:0:0.20">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                </Storyboard>
+                <Storyboard x:Name="HideAutostartOnboardingStoryboard">
+                    <DoubleAnimation Storyboard.TargetName="AutostartOnboardingOverlay" Storyboard.TargetProperty="Opacity" To="0.0" Duration="0:0:0.15">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="AutostartOnboardingCardScale" Storyboard.TargetProperty="ScaleX" To="0.96" Duration="0:0:0.15">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="AutostartOnboardingCardScale" Storyboard.TargetProperty="ScaleY" To="0.96" Duration="0:0:0.15">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="AutostartOnboardingCardTranslate" Storyboard.TargetProperty="Y" To="12" Duration="0:0:0.15">
+                        <DoubleAnimation.EasingFunction>
+                            <CubicEase EasingMode="EaseOut"/>
+                        </DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                </Storyboard>
+            </Grid.Resources>
+
+            <Border
+                x:Name="AutostartOnboardingCard"
+                MaxWidth="560"
+                HorizontalAlignment="Stretch"
+                VerticalAlignment="Center"
+                Margin="48,24"
+                Background="{ThemeResource CardBackgroundBrush}"
+                BorderBrush="{ThemeResource CardBorderBrush}"
+                BorderThickness="1"
+                CornerRadius="{StaticResource OverlayCornerRadius}"
+                Padding="22"
+                RenderTransformOrigin="0.5,0.5">
+                <Border.RenderTransform>
+                    <TransformGroup>
+                        <ScaleTransform x:Name="AutostartOnboardingCardScale" ScaleX="0.96" ScaleY="0.96" />
+                        <TranslateTransform x:Name="AutostartOnboardingCardTranslate" Y="12" />
+                    </TransformGroup>
+                </Border.RenderTransform>
+
+                <Grid RowDefinitions="Auto,Auto,Auto,Auto" RowSpacing="14">
+                    <!-- Header -->
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <StackPanel Grid.Column="0" Spacing="2">
+                            <TextBlock x:Name="AutostartOnboardingTitleText" Text="Автозапуск и фоновая работа" FontSize="17" FontWeight="SemiBold" Foreground="{ThemeResource TextPrimaryBrush}" TextWrapping="Wrap" />
+                            <TextBlock x:Name="AutostartOnboardingSubtitleText" Text="По умолчанию автозапуск выключен. Выберите, как приложение должно работать после перезагрузки ПК." FontSize="12" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <Border Grid.Column="1" Background="{ThemeResource StatusInfoBgBrush}" BorderBrush="{ThemeResource StatusInfoBorderBrush}" BorderThickness="1" CornerRadius="4" Padding="8,3" VerticalAlignment="Top">
+                            <TextBlock x:Name="AutostartOnboardingBadgeText" Text="ПЕРВЫЙ ЗАПУСК" FontSize="10.5" Foreground="{ThemeResource StatusInfoBrush}" FontWeight="SemiBold" />
+                        </Border>
+                    </Grid>
+
+                    <!-- Options -->
+                    <Border Grid.Row="1" Background="{ThemeResource ConsoleBackgroundBrush}" BorderBrush="{ThemeResource ConsoleBorderBrush}" BorderThickness="1" CornerRadius="8" Padding="14">
+                        <StackPanel Spacing="10">
+                            <CheckBox x:Name="OnboardingRunAtStartupCheck" IsChecked="True" Content="Запускать вместе с Windows (через Планировщик, без UAC)" AutomationProperties.Name="Запускать вместе с Windows (через Планировщик, без UAC)" />
+                            <CheckBox x:Name="OnboardingStartMinimizedCheck" IsChecked="True" Content="Запускать сразу свёрнутым в системный трей" AutomationProperties.Name="Запускать сразу свёрнутым в системный трей" />
+                            <CheckBox x:Name="OnboardingAutoConnectDpiCheck" IsChecked="True" Content="Автоматически подключать DPI-обход при запуске" AutomationProperties.Name="Автоматически подключать DPI-обход при запуске" />
+                            <TextBlock x:Name="AutostartOnboardingNoteText" Text="Параметры всегда можно изменить позже в разделе «Настройки -> Приложение»." FontSize="11.5" Foreground="{ThemeResource TextMutedBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Inline error -->
+                    <TextBlock x:Name="AutostartOnboardingErrorText" Grid.Row="2" FontSize="12" Foreground="{ThemeResource StatusDangerBrush}" TextWrapping="Wrap" Visibility="Collapsed" />
+
+                    <!-- Actions -->
+                    <Grid Grid.Row="3" ColumnDefinitions="*,*" ColumnSpacing="8">
+                        <Button x:Name="ApplyAutostartOnboardingButton" Grid.Column="0" Click="ApplyAutostartOnboarding_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource PremiumAccentButtonStyle}" Height="36" HorizontalAlignment="Stretch" AutomationProperties.Name="Применить выбранные параметры автозапуска">
+                            <TextBlock x:Name="ApplyAutostartOnboardingButtonText" Text="Применить выбранное" FontWeight="SemiBold" />
+                        </Button>
+                        <Button x:Name="DeclineAutostartOnboardingButton" Grid.Column="1" Click="DeclineAutostartOnboarding_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource SecondaryActionButtonStyle}" Height="36" HorizontalAlignment="Stretch" AutomationProperties.Name="Оставить автозапуск выключенным">
+                            <TextBlock x:Name="DeclineAutostartOnboardingButtonText" Text="Оставить выключенным" FontSize="12.5" />
+                        </Button>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+
         <!-- Startup Conflicts Overlay -->
         <Grid x:Name="StartupConflictsOverlay" Visibility="Collapsed" Opacity="0" Background="{ThemeResource OverlayBackdropBrush}" Canvas.ZIndex="1020" KeyDown="StartupConflictsOverlay_KeyDown" AutomationProperties.Name="Обнаружены конфликтующие программы и службы">
             <Grid.Resources>

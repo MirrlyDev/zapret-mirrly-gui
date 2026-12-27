@@ -241,6 +241,11 @@ public static class LocalizationService
         ["ЗАПУСК И СИСТЕМНЫЙ ТРЕЙ"] = "STARTUP & SYSTEM TRAY",
         ["Запускать вместе с Windows"] = "Start with Windows",
         ["Автоматический старт GUI при входе в систему"] = "Launch GUI automatically at user logon",
+        ["Автоматический старт GUI при входе в систему (без запроса UAC)"] = "Launch GUI automatically at user logon (without UAC prompt)",
+        ["Запускать свёрнутым в трей"] = "Start minimized to tray",
+        ["Скрывать главное окно в область уведомлений сразу при запуске"] = "Hide the main window to the system tray immediately on launch",
+        ["Автоподключение DPI-обхода при запуске"] = "Auto-connect DPI bypass on startup",
+        ["Автоматически запускать winws2.exe с последним пресетом (если служба Windows не активна)"] = "Automatically start winws2.exe with the last preset (when Windows service is inactive)",
         ["Сворачивать в трей при закрытии"] = "Minimize to tray on close",
         ["Кнопка «Закрыть» скрывает окно в область уведомлений"] = "Closing the window hides it to the system tray",
         ["Сворачивать в трей при минимизации"] = "Minimize to tray when minimized",
@@ -421,7 +426,21 @@ public static class LocalizationService
         ["Первая страница"] = "First page",
         ["Предыдущая страница"] = "Previous page",
         ["Следующая страница"] = "Next page",
-        ["Последняя страница"] = "Last page"
+        ["Последняя страница"] = "Last page",
+
+        // First-Run Autostart Onboarding Overlay
+        ["Настройка автозапуска при первом запуске"] = "First-run autostart setup",
+        ["Автозапуск и фоновая работа"] = "Autostart and background mode",
+        ["По умолчанию автозапуск выключен. Выберите, как приложение должно работать после перезагрузки ПК."] = "Autostart is disabled by default. Choose how the app should behave after PC reboot.",
+        ["ПЕРВЫЙ ЗАПУСК"] = "FIRST RUN",
+        ["Запускать вместе с Windows (через Планировщик, без UAC)"] = "Start with Windows (via Task Scheduler, no UAC)",
+        ["Запускать сразу свёрнутым в системный трей"] = "Start minimized to system tray",
+        ["Автоматически подключать DPI-обход при запуске"] = "Automatically connect DPI bypass on startup",
+        ["Параметры всегда можно изменить позже в разделе «Настройки -> Приложение»."] = "You can change these options anytime later in Settings -> Application.",
+        ["Применить выбранное"] = "Apply selected",
+        ["Оставить выключенным"] = "Keep disabled",
+        ["Применить выбранные параметры автозапуска"] = "Apply selected autostart settings",
+        ["Оставить автозапуск выключенным"] = "Keep autostart disabled"
     };
 
     public static void Initialize(string? configuredLanguage)

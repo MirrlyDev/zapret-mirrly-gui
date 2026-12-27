@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Zapret Mirrly GUI Setup"
         Width="700"
-        Height="520"
+        Height="565"
         WindowStartupLocation="CenterScreen"
         WindowStyle="None"
         AllowsTransparency="True"
@@ -160,16 +160,27 @@
                                     <StackPanel Grid.Column="0">
                                         <CheckBox x:Name="InstallVcCheck" Style="{StaticResource MirrlyCheckBoxStyle}" IsChecked="True" Margin="0,0,0,6"
                                                   Content="Установить VC++ x64 при отсутствии" />
-                                        <CheckBox x:Name="DesktopShortcutCheck" Style="{StaticResource MirrlyCheckBoxStyle}" IsChecked="True"
+                                        <CheckBox x:Name="DesktopShortcutCheck" Style="{StaticResource MirrlyCheckBoxStyle}" IsChecked="True" Margin="0,0,0,6"
                                                   Content="Создать ярлык на Рабочем столе" />
+                                        <CheckBox x:Name="StartMenuShortcutCheck" Style="{StaticResource MirrlyCheckBoxStyle}" IsChecked="True"
+                                                  Content="Добавить ярлыки в меню Пуск" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1">
-                                        <CheckBox x:Name="StartMenuShortcutCheck" Style="{StaticResource MirrlyCheckBoxStyle}" IsChecked="True" Margin="0,0,0,6"
-                                                  Content="Добавить ярлыки в меню Пуск" />
-                                        <CheckBox x:Name="RunAtStartupCheck" Style="{StaticResource MirrlyCheckBoxStyle}" IsChecked="False"
+                                        <CheckBox x:Name="RunAtStartupCheck" Style="{StaticResource MirrlyCheckBoxStyle}" IsChecked="False" Margin="0,0,0,6"
+                                                  Checked="RunAtStartupCheck_Changed" Unchecked="RunAtStartupCheck_Changed"
                                                   Content="Запускать вместе с Windows" />
+                                        <CheckBox x:Name="StartMinimizedCheck" Style="{StaticResource MirrlyCheckBoxStyle}" IsChecked="False" Margin="0,0,0,6"
+                                                  Content="Запускать свёрнутым в трей" />
+                                        <CheckBox x:Name="AutoConnectDpiCheck" Style="{StaticResource MirrlyCheckBoxStyle}" IsChecked="False"
+                                                  Content="Автоподключение DPI-обхода" />
                                     </StackPanel>
                                 </Grid>
+                                <TextBlock x:Name="AutostartOptionsHintText"
+                                           Text="Автозапуск выключен по умолчанию. Отметьте нужные пункты для тихой работы в фоне после перезагрузки ПК."
+                                           FontSize="11"
+                                           Foreground="#8B92A0"
+                                           Margin="0,8,0,0"
+                                           TextWrapping="Wrap" />
                             </StackPanel>
                         </Border>
                     </StackPanel>

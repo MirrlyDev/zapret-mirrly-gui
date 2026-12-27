@@ -118,7 +118,9 @@ public sealed partial class SettingsPage : Page
             else IpsetNoneRadio.IsChecked = true;
 
             AutoUpdateToggle.IsOn = LoadUpdateSettings();
-            RunAtStartupToggle.IsOn = IsRunAtStartupEnabled();
+            RunAtStartupToggle.IsOn = WindowsAutostartManager.IsAutostartEnabled();
+            StartMinimizedToTrayToggle.IsOn = SettingsManager.Instance.StartMinimizedToTray;
+            AutoConnectBypassOnStartToggle.IsOn = SettingsManager.Instance.AutoConnectBypassOnStart;
             MinimizeToTrayOnCloseToggle.IsOn = SettingsManager.Instance.MinimizeToTrayOnClose;
             MinimizeToTrayOnMinimizeToggle.IsOn = SettingsManager.Instance.MinimizeToTrayOnMinimize;
             AutoCheckGuiUpdatesToggle.IsOn = SettingsManager.Instance.AutoCheckGuiUpdates;
@@ -416,34 +418,23 @@ public sealed partial class SettingsPage : Page
         return File.Exists(Path.Combine(root, "utils", "check_updates.enabled"));
     }
 
-    private static bool IsRunAtStartupEnabled()
+    public void RefreshAutostartTogglesFromState()
     {
+        bool prevLoading = _isLoading;
+        _isLoading = true;
         try
         {
-            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");
-            return key?.GetValue("ZapretMirrlyGUI") != null;
+            if (RunAtStartupToggle != null)
+                RunAtStartupToggle.IsOn = WindowsAutostartManager.IsAutostartEnabled();
+            if (StartMinimizedToTrayToggle != null)
+                StartMinimizedToTrayToggle.IsOn = SettingsManager.Instance.StartMinimizedToTray;
+            if (AutoConnectBypassOnStartToggle != null)
+                AutoConnectBypassOnStartToggle.IsOn = SettingsManager.Instance.AutoConnectBypassOnStart;
         }
-        catch { return false; }
-    }
-
-    private static void SetRunAtStartupInRegistry(bool enable)
-    {
-        try
+        finally
         {
-            using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true);
-            if (key == null) return;
-            if (enable)
-            {
-                var path = Environment.ProcessPath;
-                if (!string.IsNullOrEmpty(path))
-                    key.SetValue("ZapretMirrlyGUI", $"\"{path}\"");
-            }
-            else
-            {
-                key.DeleteValue("ZapretMirrlyGUI", false);
-            }
+            _isLoading = prevLoading;
         }
-        catch { }
     }
 
     private void SettingsNav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -833,8 +824,16 @@ public sealed partial class SettingsPage : Page
                 File.Delete(updateCheckFile);
             }
 
-            SetRunAtStartupInRegistry(RunAtStartupToggle.IsOn);
+            bool autostartOk = WindowsAutostartManager.TrySetAutostart(
+                Environment.ProcessPath,
+                RunAtStartupToggle.IsOn,
+                out string? autostartError);
+            if (!autostartOk)
+                RunAtStartupToggle.IsOn = WindowsAutostartManager.IsAutostartEnabled();
 
+            SettingsManager.Instance.StartMinimizedToTray = StartMinimizedToTrayToggle.IsOn;
+            SettingsManager.Instance.AutoConnectBypassOnStart = AutoConnectBypassOnStartToggle.IsOn;
+            SettingsManager.Instance.AutostartOnboardingCompleted = true;
             SettingsManager.Instance.MinimizeToTrayOnClose = MinimizeToTrayOnCloseToggle.IsOn;
             SettingsManager.Instance.MinimizeToTrayOnMinimize = MinimizeToTrayOnMinimizeToggle.IsOn;
             SettingsManager.Instance.AutoCheckGuiUpdates = AutoCheckGuiUpdatesToggle.IsOn;
@@ -910,7 +909,17 @@ public sealed partial class SettingsPage : Page
                 if (pathsChanged || ipsetChanged)
                     AssetsExtractor.NotifyListsUpdatedExternally();
             }
-            if (hkResult != null && hkResult.Conflicts.Count > 0)
+            if (!autostartOk && !string.IsNullOrWhiteSpace(autostartError))
+            {
+                AnimationHelper.ShowInlineBannerAsync(
+                    SettingsInlineBanner,
+                    SettingsInlineLabel,
+                    LocalizationService.T(
+                        $"Не удалось обновить автозапуск: {autostartError}",
+                        $"Failed to update autostart: {autostartError}"),
+                    isError: true);
+            }
+            else if (hkResult != null && hkResult.Conflicts.Count > 0)
             {
                 AnimationHelper.ShowInlineBannerAsync(
                     SettingsInlineBanner,

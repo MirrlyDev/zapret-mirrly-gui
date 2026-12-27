@@ -32,6 +32,11 @@ public sealed partial class MainWindow : Window
     private bool _startupFlowStarted = false;
     private bool _isExiting = false;
     private bool _isHotKeyActionRunning = false;
+    private readonly bool _startedHidden;
+    private bool _hasActivatedOnce;
+    private uint _restoreWindowMsg;
+    private bool _dpiAutoConnectAttempted;
+    private bool _autostartOnboardingChecked;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT
@@ -71,8 +76,13 @@ public sealed partial class MainWindow : Window
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
     private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
 
-    public MainWindow()
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool ChangeWindowMessageFilterEx(IntPtr hWnd, uint message, uint action, IntPtr pChangeFilterStruct);
+    private const uint MSGFLT_ALLOW = 1;
+
+    public MainWindow(bool startHidden = false)
     {
+        _startedHidden = startHidden;
         InitializeComponent();
         ApplyThemeSettings();
         ApplyBackdropSettings();
@@ -115,6 +125,16 @@ public sealed partial class MainWindow : Window
         SetWindowDisplayAffinity(hWnd, WDA_NONE);
         InitializeTrayIcon(hWnd);
 
+        _restoreWindowMsg = RegisterWindowMessage(Program.RestoreWindowMessageName);
+        if (_restoreWindowMsg != 0)
+        {
+            try { ChangeWindowMessageFilterEx(hWnd, _restoreWindowMsg, MSGFLT_ALLOW, IntPtr.Zero); } catch { }
+        }
+        if (_startedHidden)
+        {
+            try { AppWindow.Hide(); } catch { }
+        }
+
         AppWindow.Closing += AppWindow_Closing;
 
         var hkResult = HotKeyService.RegisterFromSettings(hWnd, SettingsManager.Instance);
@@ -147,10 +167,18 @@ public sealed partial class MainWindow : Window
             ShowNextPendingStartupOverlay();
         };
 
+        HideAutostartOnboardingStoryboard.Completed += (s, e) =>
+        {
+            AutostartOnboardingOverlay.Visibility = Visibility.Collapsed;
+            UpdateRootNavEnabled();
+            ShowNextPendingStartupOverlay();
+        };
+
         HideStartupConflictsStoryboard.Completed += (s, e) =>
         {
             StartupConflictsOverlay.Visibility = Visibility.Collapsed;
             UpdateRootNavEnabled();
+            TryAutoConnectDpiBypassIfEnabled();
             ShowNextPendingStartupOverlay();
         };
 
@@ -206,6 +234,12 @@ public sealed partial class MainWindow : Window
         if (uMsg == WM_SETTINGCHANGE && SettingsManager.Instance.MonochromeTrayIcon)
         {
             ApplyTrayIconSettings();
+        }
+
+        if (_restoreWindowMsg != 0 && uMsg == _restoreWindowMsg && !_isExiting)
+        {
+            RestoreWindow();
+            return IntPtr.Zero;
         }
 
         if (_taskbarCreatedMsg != 0 && uMsg == _taskbarCreatedMsg && _nid.hWnd != IntPtr.Zero)
@@ -561,12 +595,31 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private bool IsWindowVisibleSafe()
+    {
+        try { return AppWindow.IsVisible; }
+        catch { return false; }
+    }
+
+    public void ShowAndActivateFirstTime()
+    {
+        if (_hasActivatedOnce) return;
+        _hasActivatedOnce = true;
+        this.Activate();
+    }
+
     private void RestoreWindow()
     {
+        if (!_hasActivatedOnce)
+        {
+            _hasActivatedOnce = true;
+            this.Activate();
+        }
         AppWindow.Show();
         var hWnd = WinRT.Interop.WindowNative.GetWindowHandle(this);
         ShowWindow(hWnd, SW_RESTORE);
         SetForegroundWindow(hWnd);
+        ShowNextPendingStartupOverlay();
     }
 
     private void AppWindow_Closing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
@@ -619,6 +672,9 @@ public sealed partial class MainWindow : Window
 
         if (AdminRequiredOverlay.Visibility == Visibility.Visible)
             PopulateAdminRequiredTexts();
+
+        if (AutostartOnboardingOverlay.Visibility == Visibility.Visible)
+            PopulateAutostartOnboardingTexts();
 
         if (StartupConflictsOverlay.Visibility == Visibility.Visible)
             PopulateStartupConflictsTexts();
@@ -821,7 +877,7 @@ public sealed partial class MainWindow : Window
                     return;
             }
 
-            if (IsAnyBlockingStartupOverlayVisible() || !_migrationCheckDone || !_conflictsCheckDone)
+            if (IsAnyBlockingStartupOverlayVisible() || !_migrationCheckDone || !_conflictsCheckDone || (_startedHidden && !IsWindowVisibleSafe()))
             {
                 _deferredUpdateResult = result;
                 return;
@@ -1184,12 +1240,144 @@ Changes since v2.1.4:
         }
     }
 
+    // ── First-Run Autostart Onboarding Modal ─────────────────────────────────
+
+    private void ShowAutostartOnboardingModal()
+    {
+        PopulateAutostartOnboardingTexts();
+        AutostartOnboardingErrorText.Visibility = Visibility.Collapsed;
+        AutostartOnboardingErrorText.Text = "";
+
+        OnboardingRunAtStartupCheck.IsChecked = true;
+        OnboardingStartMinimizedCheck.IsChecked = true;
+        OnboardingAutoConnectDpiCheck.IsChecked = true;
+
+        ApplyAutostartOnboardingButton.IsEnabled = true;
+        DeclineAutostartOnboardingButton.IsEnabled = true;
+
+        AutostartOnboardingOverlay.Visibility = Visibility.Visible;
+        UpdateRootNavEnabled();
+
+        if (AccessibilityService.AreAnimationsEnabled())
+        {
+            ShowAutostartOnboardingStoryboard.Begin();
+        }
+        else
+        {
+            AutostartOnboardingOverlay.Opacity = 1.0;
+            AutostartOnboardingCardScale.ScaleX = 1.0;
+            AutostartOnboardingCardScale.ScaleY = 1.0;
+            AutostartOnboardingCardTranslate.Y = 0;
+        }
+
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            ApplyAutostartOnboardingButton?.Focus(FocusState.Programmatic);
+        });
+    }
+
+    private void PopulateAutostartOnboardingTexts()
+    {
+        AutostartOnboardingTitleText.Text = LocalizationService.T(
+            "Автозапуск и фоновая работа",
+            "Autostart and background mode");
+        AutostartOnboardingSubtitleText.Text = LocalizationService.T(
+            "По умолчанию автозапуск выключен. Выберите, как приложение должно работать после перезагрузки ПК.",
+            "Autostart is disabled by default. Choose how the app should behave after PC reboot.");
+        AutostartOnboardingBadgeText.Text = LocalizationService.T("ПЕРВЫЙ ЗАПУСК", "FIRST RUN");
+
+        OnboardingRunAtStartupCheck.Content = LocalizationService.T(
+            "Запускать вместе с Windows (через Планировщик, без UAC)",
+            "Start with Windows (via Task Scheduler, no UAC)");
+        OnboardingStartMinimizedCheck.Content = LocalizationService.T(
+            "Запускать сразу свёрнутым в системный трей",
+            "Start minimized to system tray");
+        OnboardingAutoConnectDpiCheck.Content = LocalizationService.T(
+            "Автоматически подключать DPI-обход при запуске",
+            "Automatically connect DPI bypass on startup");
+
+        AutostartOnboardingNoteText.Text = LocalizationService.T(
+            "Параметры всегда можно изменить позже в разделе «Настройки -> Приложение».",
+            "You can change these options anytime later in Settings -> Application.");
+        ApplyAutostartOnboardingButtonText.Text = LocalizationService.T(
+            "Применить выбранное",
+            "Apply selected");
+        DeclineAutostartOnboardingButtonText.Text = LocalizationService.T(
+            "Оставить выключенным",
+            "Keep disabled");
+    }
+
+    private void HideAutostartOnboardingModal()
+    {
+        if (AccessibilityService.AreAnimationsEnabled())
+        {
+            HideAutostartOnboardingStoryboard.Begin();
+        }
+        else
+        {
+            AutostartOnboardingOverlay.Opacity = 0.0;
+            AutostartOnboardingOverlay.Visibility = Visibility.Collapsed;
+            UpdateRootNavEnabled();
+            ShowNextPendingStartupOverlay();
+        }
+    }
+
+    private void ApplyAutostartOnboarding_Click(object sender, RoutedEventArgs e)
+    {
+        bool enableStartup = OnboardingRunAtStartupCheck.IsChecked == true;
+        bool startMinimized = OnboardingStartMinimizedCheck.IsChecked == true;
+        bool autoConnectDpi = OnboardingAutoConnectDpiCheck.IsChecked == true;
+
+        AutostartOnboardingErrorText.Visibility = Visibility.Collapsed;
+        AutostartOnboardingErrorText.Text = "";
+
+        if (!WindowsAutostartManager.TrySetAutostart(Environment.ProcessPath, enableStartup, out var autostartError) && enableStartup)
+        {
+            AutostartOnboardingErrorText.Text = LocalizationService.T(
+                $"Не удалось зарегистрировать автозапуск: {autostartError}. Запустите приложение от имени администратора или настройте позже.",
+                $"Failed to register autostart: {autostartError}. Run the app as Administrator or configure it later.");
+            AutostartOnboardingErrorText.Visibility = Visibility.Visible;
+            AccessibilityService.Announce(AutostartOnboardingErrorText, AutostartOnboardingErrorText.Text);
+            return;
+        }
+
+        SettingsManager.Instance.StartMinimizedToTray = startMinimized;
+        SettingsManager.Instance.AutoConnectBypassOnStart = autoConnectDpi;
+        SettingsManager.Instance.AutostartOnboardingCompleted = true;
+        SettingsManager.Save();
+
+        if (RootFrame.Content is SettingsPage sp)
+            sp.RefreshAutostartTogglesFromState();
+
+        HideAutostartOnboardingModal();
+
+        if (autoConnectDpi)
+            TryAutoConnectDpiBypassIfEnabled();
+    }
+
+    private void DeclineAutostartOnboarding_Click(object sender, RoutedEventArgs e)
+    {
+        SettingsManager.Instance.AutostartOnboardingCompleted = true;
+        SettingsManager.Save();
+        HideAutostartOnboardingModal();
+    }
+
+    private void AutostartOnboardingOverlay_KeyDown(object sender, Microsoft.UI.Xaml.Input.KeyRoutedEventArgs e)
+    {
+        if (e.Key == Windows.System.VirtualKey.Escape && AutostartOnboardingOverlay.Visibility == Visibility.Visible)
+        {
+            e.Handled = true;
+            DeclineAutostartOnboarding_Click(sender, e);
+        }
+    }
+
     // ── Startup Orchestration, Admin Required & Conflict Overlays ────────────
 
     private bool IsAnyBlockingStartupOverlayVisible()
     {
         return AdminRequiredOverlay.Visibility == Visibility.Visible ||
                ListsMigrationOverlay.Visibility == Visibility.Visible ||
+               AutostartOnboardingOverlay.Visibility == Visibility.Visible ||
                StartupConflictsOverlay.Visibility == Visibility.Visible ||
                ShutdownOverlay.Visibility == Visibility.Visible;
     }
@@ -1207,13 +1395,71 @@ Changes since v2.1.4:
         _ = RunPostAdminStartupFlowAsync();
     }
 
+    private void TryAutoConnectDpiBypassIfEnabled()
+    {
+        if (_dpiAutoConnectAttempted) return;
+        if (!Program.IsAdministrator()) return;
+        if (!SettingsManager.Instance.AutoConnectBypassOnStart) return;
+        if (ZapretService.IsShuttingDown || _isExiting) return;
+        if (ZapretService.IsRunning || ZapretService.IsManagedZapretServiceActive()) return;
+
+        _dpiAutoConnectAttempted = true;
+        _ = AutoConnectDpiBypassAsync();
+    }
+
+    private async Task AutoConnectDpiBypassAsync()
+    {
+        try
+        {
+            await Task.Run(async () =>
+            {
+                if (ZapretService.IsShuttingDown || _isExiting) return;
+                if (ZapretService.IsRunning || ZapretService.IsManagedZapretServiceActive()) return;
+
+                string preset = SettingsManager.Instance.LastSelectedPreset;
+                if (string.IsNullOrWhiteSpace(preset))
+                {
+                    var presets = ZapretService.GetPresets();
+                    preset = presets.Count > 0 ? presets[0] : "general.bat";
+                }
+                string mode = PresetManager.GetGameFilterConfig().Mode;
+
+                ZapretService.StartBypass(preset, mode);
+
+                if (!ZapretService.IsRunning && !ZapretService.IsShuttingDown && !_isExiting && !ZapretService.IsManagedZapretServiceActive())
+                {
+                    await Task.Delay(3000);
+                    if (!ZapretService.IsRunning && !ZapretService.IsShuttingDown && !_isExiting && !ZapretService.IsManagedZapretServiceActive())
+                    {
+                        ZapretService.StartBypass(preset, mode);
+                    }
+                }
+            });
+        }
+        catch (Exception ex)
+        {
+            App.LogCrash("MainWindow.AutoConnectDpiBypassAsync", ex);
+        }
+    }
+
     private async Task RunPostAdminStartupFlowAsync()
     {
+        if (Program.IsAdministrator())
+        {
+            try
+            {
+                await Task.Run(() => WindowsAutostartManager.MigrateLegacyRunEntryIfPresent(Environment.ProcessPath));
+            }
+            catch { }
+        }
+
         var pendingMigration = AssetsExtractor.GetPendingListsMigration();
+        _pendingMigrationInfo = pendingMigration;
         _migrationCheckDone = true;
 
-        if (pendingMigration != null)
+        if (pendingMigration != null && !(_startedHidden && !IsWindowVisibleSafe()))
         {
+            _pendingMigrationInfo = null;
             ShowListsMigrationModal(pendingMigration);
         }
 
@@ -1235,6 +1481,21 @@ Changes since v2.1.4:
         }
         _conflictsCheckDone = true;
 
+        bool hasHardConflict = false;
+        foreach (var c in _pendingStartupConflicts)
+        {
+            if (c.IsHardConflict)
+            {
+                hasHardConflict = true;
+                break;
+            }
+        }
+
+        if (_pendingStartupConflicts.Count == 0 || (_startedHidden && !hasHardConflict))
+        {
+            TryAutoConnectDpiBypassIfEnabled();
+        }
+
         ShowNextPendingStartupOverlay();
 
         await CheckForGUIUpdatesOnStartupAsync();
@@ -1252,9 +1513,27 @@ Changes since v2.1.4:
         if (IsAnyBlockingStartupOverlayVisible())
             return;
 
+        if (_startedHidden && !IsWindowVisibleSafe())
+            return;
+
+        if (_pendingMigrationInfo != null)
+        {
+            var migration = _pendingMigrationInfo;
+            _pendingMigrationInfo = null;
+            ShowListsMigrationModal(migration);
+            return;
+        }
+
         if (_pendingStartupConflicts.Count > 0)
         {
             ShowStartupConflictsModal(_pendingStartupConflicts, partialFailureMode: false);
+            return;
+        }
+
+        if (_conflictsCheckDone && !SettingsManager.Instance.AutostartOnboardingCompleted && !_autostartOnboardingChecked)
+        {
+            _autostartOnboardingChecked = true;
+            ShowAutostartOnboardingModal();
             return;
         }
 
@@ -1270,6 +1549,9 @@ Changes since v2.1.4:
 
     private void ShowAdminRequiredModal()
     {
+        if (_startedHidden && !IsWindowVisibleSafe())
+            RestoreWindow();
+
         PopulateAdminRequiredTexts();
         AdminRequiredErrorText.Visibility = Visibility.Collapsed;
         AdminRequiredErrorText.Text = "";
@@ -1592,6 +1874,7 @@ Changes since v2.1.4:
             StartupConflictsOverlay.Opacity = 0.0;
             StartupConflictsOverlay.Visibility = Visibility.Collapsed;
             UpdateRootNavEnabled();
+            TryAutoConnectDpiBypassIfEnabled();
             ShowNextPendingStartupOverlay();
         }
     }

@@ -13,11 +13,19 @@ public static class Program
 {
     private const uint MB_OK = 0x00000000;
     private const uint MB_ICONERROR = 0x00000010;
+    private static readonly IntPtr HWND_BROADCAST = new IntPtr(0xFFFF);
+    public const string RestoreWindowMessageName = "ZapretMirrlyGUI_RestoreWindow";
     private static Mutex? _singleInstanceMutex;
     private static string[] _startupArgs = Array.Empty<string>();
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint RegisterWindowMessageW(string lpString);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
 
     [STAThread]
     public static void Main(string[] args)
@@ -41,6 +49,16 @@ public static class Program
             _singleInstanceMutex = new Mutex(initiallyOwned: true, @"Local\ZapretMirrlyGUI.SingleInstance", out var createdNew);
             if (!createdNew)
             {
+                if (!IsAutostartLaunch && !IsMinimizedLaunch)
+                {
+                    try
+                    {
+                        uint msg = RegisterWindowMessageW(RestoreWindowMessageName);
+                        if (msg != 0)
+                            PostMessageW(HWND_BROADCAST, msg, IntPtr.Zero, IntPtr.Zero);
+                    }
+                    catch { }
+                }
                 _singleInstanceMutex.Dispose();
                 _singleInstanceMutex = null;
                 return;
@@ -104,6 +122,11 @@ public static class Program
     }
 
     public static string[] StartupArgs => _startupArgs;
+    public static bool IsAutostartLaunch => _startupArgs.Contains(WindowsAutostartManager.AutostartArg, StringComparer.OrdinalIgnoreCase);
+    public static bool IsMinimizedLaunch =>
+        _startupArgs.Contains("--minimized", StringComparer.OrdinalIgnoreCase) ||
+        _startupArgs.Contains("--tray", StringComparer.OrdinalIgnoreCase);
+    public static bool ForceShowWindow => _startupArgs.Contains("--show-window", StringComparer.OrdinalIgnoreCase);
 
     public static void ReleaseSingleInstanceMutex()
     {

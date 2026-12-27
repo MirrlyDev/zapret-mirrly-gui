@@ -17,6 +17,9 @@ public class AppSettings
     public List<string> DiagnosticsSelectedPresets { get; set; } = new();
     public bool MinimizeToTrayOnClose { get; set; } = true;
     public bool MinimizeToTrayOnMinimize { get; set; } = true;
+    public bool StartMinimizedToTray { get; set; } = false;
+    public bool AutoConnectBypassOnStart { get; set; } = false;
+    public bool AutostartOnboardingCompleted { get; set; } = false;
     public bool AskBeforeClosing { get; set; } = false;
     public bool MonochromeTrayIcon { get; set; } = false;
 
