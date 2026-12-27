@@ -103,7 +103,11 @@ public sealed partial class DiagnosticsPage : Page
         StrategyScoresListView.ItemsSource = _strategyScores;
         SystemChecksItemsControl.ItemsSource = _systemChecks;
         Loaded += DiagnosticsPage_Loaded;
-        Unloaded += (_, _) => LocalizationService.LanguageChanged -= OnLanguageChanged;
+        Unloaded += (_, _) =>
+        {
+            LocalizationService.LanguageChanged -= OnLanguageChanged;
+            IspService.IspStateChanged -= OnIspStateChanged;
+        };
 
         _realtimeEtaTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         _realtimeEtaTimer.Tick += RealtimeEtaTimer_Tick;
@@ -119,6 +123,7 @@ public sealed partial class DiagnosticsPage : Page
         }
         RefreshDisplayedItemBrushes();
         RefreshDiagDnsAdapters(selectProviderFromSettings: true);
+        RefreshIspStatusAsync();
     }
 
     public void TriggerAutoStart()
@@ -174,6 +179,8 @@ public sealed partial class DiagnosticsPage : Page
     {
         LocalizationService.LanguageChanged -= OnLanguageChanged;
         LocalizationService.LanguageChanged += OnLanguageChanged;
+        IspService.IspStateChanged -= OnIspStateChanged;
+        IspService.IspStateChanged += OnIspStateChanged;
         LocalizationService.ApplyToTree(this);
 
         if (_isFirstLoad)
@@ -223,13 +230,50 @@ public sealed partial class DiagnosticsPage : Page
             _isLoadingUi = false;
         }
 
+        RefreshIspStatusAsync();
+    }
+
+    private void OnIspStateChanged()
+    {
+        DispatcherQueue?.TryEnqueue(RefreshIspStatusAsync);
+    }
+
+    private void RefreshIspStatusAsync()
+    {
+        if (IspStatusTextBlock == null)
+            return;
+
+        if (!SettingsManager.Instance.AutoDetectIsp)
+        {
+            IspStatusTextBlock.Text = LocalizationService.T("Провайдер: отключено", "ISP: disabled");
+            _ = Task.Run(IspService.GetIspNameAsync);
+            return;
+        }
+
+        if (!IspService.IsUnknownIsp(IspService.CachedIspName))
+        {
+            IspStatusTextBlock.Text = LocalizationService.T(
+                $"Провайдер: {IspService.CachedIspName}",
+                $"ISP: {IspService.CachedIspName}");
+            return;
+        }
+
+        IspStatusTextBlock.Text = LocalizationService.T("Провайдер: определение...", "ISP: detecting...");
         _ = Task.Run(async () =>
         {
             var ispName = await IspService.GetIspNameAsync();
-            DispatcherQueue.TryEnqueue(() =>
+            DispatcherQueue?.TryEnqueue(() =>
             {
-                if (IspStatusTextBlock != null)
-                    IspStatusTextBlock.Text = LocalizationService.T($"Провайдер: {ispName}", $"ISP: {ispName}");
+                if (IspStatusTextBlock == null)
+                    return;
+
+                if (!SettingsManager.Instance.AutoDetectIsp)
+                {
+                    IspStatusTextBlock.Text = LocalizationService.T("Провайдер: отключено", "ISP: disabled");
+                    return;
+                }
+
+                IspStatusTextBlock.Text = LocalizationService.T($"Провайдер: {ispName}", $"ISP: {ispName}");
             });
         });
     }
@@ -247,9 +291,16 @@ public sealed partial class DiagnosticsPage : Page
                 UpdateSelectConfigsButtonText();
                 if (IspStatusTextBlock != null)
                 {
-                    IspStatusTextBlock.Text = !IspService.IsUnknownIsp(IspService.CachedIspName)
-                        ? LocalizationService.T($"Провайдер: {IspService.CachedIspName}", $"ISP: {IspService.CachedIspName}")
-                        : LocalizationService.T("Провайдер: определение...", "ISP: detecting...");
+                    if (!SettingsManager.Instance.AutoDetectIsp)
+                    {
+                        IspStatusTextBlock.Text = LocalizationService.T("Провайдер: отключено", "ISP: disabled");
+                    }
+                    else
+                    {
+                        IspStatusTextBlock.Text = !IspService.IsUnknownIsp(IspService.CachedIspName)
+                            ? LocalizationService.T($"Провайдер: {IspService.CachedIspName}", $"ISP: {IspService.CachedIspName}")
+                            : LocalizationService.T("Провайдер: определение...", "ISP: detecting...");
+                    }
                 }
             }
             finally
@@ -755,7 +806,10 @@ public sealed partial class DiagnosticsPage : Page
             ConsoleLogScrollViewer?.ChangeView(null, ConsoleLogScrollViewer.ScrollableHeight, null, false);
             _lastLogFlush = DateTime.UtcNow;
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Debug("DiagnosticsPage", "Ошибка обновления панели вывода диагностики", ex);
+        }
     }
 
     private void ResetUIState(string statusText)
@@ -838,7 +892,18 @@ public sealed partial class DiagnosticsPage : Page
         var taskToWait = _activeDiagnosticTask;
         if (taskToWait != null)
         {
-            try { await taskToWait; } catch { }
+            try
+            {
+                await taskToWait;
+            }
+            catch (OperationCanceledException)
+            {
+                // Expected when user requests diagnostics stop.
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("DiagnosticsPage", "Ошибка ожидания завершения задачи диагностики", ex);
+            }
         }
     }
 
@@ -892,7 +957,13 @@ public sealed partial class DiagnosticsPage : Page
             Directory.CreateDirectory(dir);
             Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Error("DiagnosticsPage", "Не удалось открыть папку с отчётами диагностики", ex);
+            StatusStripTextBlock.Text = LocalizationService.T(
+                $"Не удалось открыть папку отчётов: {ex.Message}",
+                $"Failed to open reports folder: {ex.Message}");
+        }
     }
 
     private void CopyConsoleButton_Click(object sender, RoutedEventArgs e)

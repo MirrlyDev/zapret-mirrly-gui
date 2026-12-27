@@ -68,6 +68,17 @@ internal sealed class UnigramEnsureResult
 /// </summary>
 internal static class UnigramLoopbackCore
 {
+    internal static Action<string>? DiagnosticLog;
+
+    private static void LogDiag(string context, Exception ex)
+    {
+        string msg = $"{context} ({ex.GetType().Name}: {ex.Message})";
+        var handler = DiagnosticLog;
+        if (handler != null)
+            handler(msg);
+        else
+            Trace.WriteLine($"[UnigramLoopback] {msg}");
+    }
     private const uint ErrorSuccess = 0;
     private const string AppModelFamiliesKey =
         @"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Families";
@@ -357,7 +368,10 @@ internal static class UnigramLoopbackCore
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogDiag("Failed to enumerate Unigram AppContainer SIDs from registry", ex);
+        }
         return found;
     }
 
@@ -388,6 +402,9 @@ internal static class UnigramLoopbackCore
             using var proc = Process.Start(psi);
             proc?.WaitForExit(4000);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogDiag("CheckNetIsolation fallback invocation failed", ex);
+        }
     }
 }

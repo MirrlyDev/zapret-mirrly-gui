@@ -732,7 +732,10 @@ public static class DnsProbeService
                 if (string.Equals(NormalizeInterfaceGuid(nic.Id), normalized, StringComparison.OrdinalIgnoreCase))
                     return ReadAdapterSnapshot(nic);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Debug("DnsProbeService", $"Не удалось прочитать снимок адаптера {nic.Name}", ex);
+            }
         }
         return null;
     }
@@ -770,8 +773,10 @@ public static class DnsProbeService
 
         int ipv4Index = -1;
         int ipv6Index = -1;
-        try { ipv4Index = props.GetIPv4Properties()?.Index ?? -1; } catch { }
-        try { ipv6Index = props.GetIPv6Properties()?.Index ?? -1; } catch { }
+        try { ipv4Index = props.GetIPv4Properties()?.Index ?? -1; }
+        catch (Exception ex) { AppLogger.Debug("DnsProbeService", $"IPv4 properties unavailable for {nic.Name}", ex); }
+        try { ipv6Index = props.GetIPv6Properties()?.Index ?? -1; }
+        catch (Exception ex) { AppLogger.Debug("DnsProbeService", $"IPv6 properties unavailable for {nic.Name}", ex); }
 
         var ipv4Static = ReadRegistryDnsList(TcpipInterfacesKeyPath, guid, "NameServer");
         var ipv4Dhcp = ReadRegistryDnsList(TcpipInterfacesKeyPath, guid, "DhcpNameServer");
@@ -840,8 +845,9 @@ public static class DnsProbeService
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToList();
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("DnsProbeService", $"Не удалось прочитать список DNS из реестра ({valueName})", ex);
             return new List<string>();
         }
     }
@@ -855,7 +861,10 @@ public static class DnsProbeService
             if (raw != null && Convert.ToInt64(raw) == 0)
                 return true;
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Debug("DnsProbeService", "Не удалось прочитать EnableAutoDoh из реестра", ex);
+        }
         return false;
     }
 
@@ -882,7 +891,10 @@ public static class DnsProbeService
                     return (true, flags, string.IsNullOrWhiteSpace(template) ? null : template.Trim());
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Debug("DnsProbeService", $"Не удалось прочитать DoH override интерфейса {guid} ({ip})", ex);
+            }
         }
 
         return (false, 0, null);
@@ -899,8 +911,9 @@ public static class DnsProbeService
             var template = key.GetValue("Template") as string;
             return (true, flags, string.IsNullOrWhiteSpace(template) ? null : template.Trim());
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Debug("DnsProbeService", $"Не удалось прочитать глобальную запись DoH ({ip})", ex);
             return (false, 0, null);
         }
     }

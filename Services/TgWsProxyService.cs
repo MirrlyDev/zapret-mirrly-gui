@@ -524,8 +524,9 @@ public static class TgWsProxyService
             client.EndConnect(ar);
             return client.Connected;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Debug("TgWsProxy", $"Локальный порт {port} недоступен для проверки", ex);
             return false;
         }
     }
@@ -634,8 +635,9 @@ public static class TgWsProxyService
                 netOnline, chatsOk, mediaOk, rescueApplied, rescueReason,
                 calState, calPhase, calProgress, dohMode, tlsProf, lastError);
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("TgWsProxy", "Не удалось разобрать JSON статистики mirrlyengine", ex);
             var s = SettingsManager.Instance;
             return new MirrlyProxyStats(
                 running, mode, host, port, 0, 0, 0, 0, 0, "", 0, 0, null,
@@ -696,7 +698,11 @@ public static class TgWsProxyService
     {
         if (string.IsNullOrWhiteSpace(json)) return null;
         try { return JsonDocument.Parse(json); }
-        catch { return null; }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("TgWsProxy", "Некорректный JSON в ответе mirrlyengine", ex);
+            return null;
+        }
     }
 
     private static ulong GetULong(JsonElement? el, string name)
@@ -858,6 +864,7 @@ public static class TgWsProxyService
             }
         }
         OnLogReceived?.Invoke(formatted);
+        AppLogger.WriteRawLine(formatted);
     }
 
     public static IReadOnlyList<string> GetLogHistory()

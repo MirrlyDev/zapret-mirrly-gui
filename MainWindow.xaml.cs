@@ -128,11 +128,13 @@ public sealed partial class MainWindow : Window
         _restoreWindowMsg = RegisterWindowMessage(Program.RestoreWindowMessageName);
         if (_restoreWindowMsg != 0)
         {
-            try { ChangeWindowMessageFilterEx(hWnd, _restoreWindowMsg, MSGFLT_ALLOW, IntPtr.Zero); } catch { }
+            try { ChangeWindowMessageFilterEx(hWnd, _restoreWindowMsg, MSGFLT_ALLOW, IntPtr.Zero); }
+        catch (Exception ex) { AppLogger.Warn("MainWindow", "ChangeWindowMessageFilterEx не удалось", ex); }
         }
         if (_startedHidden)
         {
-            try { AppWindow.Hide(); } catch { }
+            try { AppWindow.Hide(); }
+        catch (Exception ex) { AppLogger.Warn("MainWindow", "Не удалось скрыть окно при запуске в трей", ex); }
         }
 
         AppWindow.Closing += AppWindow_Closing;
@@ -503,7 +505,10 @@ public sealed partial class MainWindow : Window
             if (key?.GetValue("SystemUsesLightTheme") is int val)
                 return val == 1;
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Debug("MainWindow", "Не удалось прочитать SystemUsesLightTheme из реестра", ex);
+        }
         return false;
     }
 
@@ -598,7 +603,11 @@ public sealed partial class MainWindow : Window
     private bool IsWindowVisibleSafe()
     {
         try { return AppWindow.IsVisible; }
-        catch { return false; }
+        catch (Exception ex)
+        {
+            AppLogger.Debug("MainWindow", "AppWindow.IsVisible check failed", ex);
+            return false;
+        }
     }
 
     public void ShowAndActivateFirstTime()
@@ -705,7 +714,8 @@ public sealed partial class MainWindow : Window
     private void UpdateShutdownUi(string title, string detail, bool isComplete)
     {
         bool showInMainWindow = false;
-        try { showInMainWindow = AppWindow.IsVisible; } catch { }
+        try { showInMainWindow = AppWindow.IsVisible; }
+        catch (Exception ex) { AppLogger.Debug("MainWindow", "AppWindow.IsVisible check failed during shutdown", ex); }
 
         if (showInMainWindow)
         {
@@ -842,7 +852,8 @@ public sealed partial class MainWindow : Window
             OverlayNotificationWindow.CloseToastWindow();
             if (_trayWindow != null)
             {
-                try { _trayWindow.Close(); } catch { }
+                try { _trayWindow.Close(); }
+                catch (Exception ex) { AppLogger.Debug("MainWindow", "_trayWindow.Close failed during exit", ex); }
                 _trayWindow = null;
             }
             Program.ReleaseSingleInstanceMutex();
@@ -1122,7 +1133,10 @@ Changes since v2.1.4:
                     UseShellExecute = true
                 });
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Error("MainWindow", "Не удалось открыть ссылку обновления", ex);
+            }
         }
         HideUpdateModal();
     }
@@ -1450,7 +1464,10 @@ Changes since v2.1.4:
             {
                 await Task.Run(() => WindowsAutostartManager.MigrateLegacyRunEntryIfPresent(Environment.ProcessPath));
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("MainWindow", "Не удалось выполнить миграцию устаревшей записи автозапуска Run", ex);
+            }
         }
 
         var pendingMigration = AssetsExtractor.GetPendingListsMigration();
@@ -1470,8 +1487,9 @@ Changes since v2.1.4:
             {
                 _pendingStartupConflicts = await SystemDiagnosticsService.DetectStartupConflictsAsync();
             }
-            catch
+            catch (Exception ex)
             {
+                AppLogger.Warn("MainWindow", "Не удалось определить конфликты служб при запуске", ex);
                 _pendingStartupConflicts = new System.Collections.Generic.List<StartupConflictItem>();
             }
         }
@@ -1503,7 +1521,8 @@ Changes since v2.1.4:
         {
             await Task.Run(async () =>
             {
-                try { await ZapretService.UpdateIpsetListAsync(); } catch { }
+                try { await ZapretService.UpdateIpsetListAsync(); }
+                catch (Exception ex) { AppLogger.Error("MainWindow", "Ошибка автообновления ipset-all.txt при запуске", ex); }
             });
         }
     }
@@ -2003,8 +2022,9 @@ Changes since v2.1.4:
         {
             remaining = await SystemDiagnosticsService.DetectStartupConflictsAsync();
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("MainWindow", "Не удалось повторно проверить конфликты служб", ex);
             remaining = new System.Collections.Generic.List<StartupConflictItem>();
         }
 
@@ -2130,7 +2150,10 @@ Changes since v2.1.4:
                 };
                 await errDialog.ShowAsync();
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Error("MainWindow", "Не удалось отобразить диалог ошибки", ex);
+            }
         }
     }
 
@@ -2291,7 +2314,10 @@ Changes since v2.1.4:
                             i = endUrl + 1;
                             continue;
                         }
-                        catch { }
+                        catch (Exception ex)
+                        {
+                            AppLogger.Debug("MainWindow", "Не удалось разобрать URL в markdown changelog", ex);
+                        }
                     }
                 }
             }
@@ -2502,7 +2528,8 @@ Changes since v2.1.4:
 
         if (_trayWindow != null)
         {
-            try { _trayWindow.ApplyThemeSettings(); } catch { }
+            try { _trayWindow.ApplyThemeSettings(); }
+            catch (Exception ex) { AppLogger.Debug("MainWindow", "Не удалось обновить тему окна трея", ex); }
         }
 
         OverlayNotificationWindow.RefreshTheme();

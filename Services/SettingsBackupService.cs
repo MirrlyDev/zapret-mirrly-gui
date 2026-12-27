@@ -140,7 +140,15 @@ public static class SettingsBackupService
                     }
                     catch
                     {
-                        try { if (File.Exists(tmpDst)) File.Delete(tmpDst); } catch { }
+                        try
+                        {
+                            if (File.Exists(tmpDst))
+                                File.Delete(tmpDst);
+                        }
+                        catch (Exception cleanupEx)
+                        {
+                            AppLogger.Warn("Backup", $"Не удалось удалить временный файл {tmpDst}", cleanupEx);
+                        }
                         throw;
                     }
                 }
@@ -197,7 +205,10 @@ public static class SettingsBackupService
                 if (Directory.Exists(tempDir))
                     Directory.Delete(tempDir, recursive: true);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("Backup", $"Не удалось удалить временную папку импорта {tempDir}", ex);
+            }
         }
     }
 }

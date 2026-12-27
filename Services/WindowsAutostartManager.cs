@@ -16,6 +16,18 @@ internal static class WindowsAutostartManager
     public const string LegacyRunValueName = "ZapretMirrlyGUI";
     private const string TaskCacheRegSubKey = @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\" + TaskName;
 
+    internal static Action<string>? DiagnosticLog;
+
+    private static void LogDiag(string context, Exception ex)
+    {
+        string msg = $"{context} ({ex.GetType().Name}: {ex.Message})";
+        var handler = DiagnosticLog;
+        if (handler != null)
+            handler(msg);
+        else
+            Trace.WriteLine($"[Autostart] {msg}");
+    }
+
     private sealed class Utf16StringWriter : StringWriter
     {
         public override Encoding Encoding => Encoding.Unicode;
@@ -35,7 +47,10 @@ internal static class WindowsAutostartManager
             if (key != null)
                 return true;
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogDiag($"Registry query failed for {TaskCacheRegSubKey}", ex);
+        }
 
         var (exitCode, _, _) = RunSchtasks($"/Query /TN \"{TaskName}\"", timeoutMs: 6000);
         return exitCode == 0;
@@ -48,8 +63,9 @@ internal static class WindowsAutostartManager
             using var key = Registry.CurrentUser.OpenSubKey(LegacyRunSubKey, writable: false);
             return key?.GetValue(LegacyRunValueName) != null;
         }
-        catch
+        catch (Exception ex)
         {
+            LogDiag($"Registry query failed for {LegacyRunSubKey}", ex);
             return false;
         }
     }
@@ -66,7 +82,10 @@ internal static class WindowsAutostartManager
             using var key = Registry.CurrentUser.OpenSubKey(LegacyRunSubKey, writable: true);
             key?.DeleteValue(LegacyRunValueName, throwOnMissingValue: false);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogDiag($"Failed to delete legacy Run value {LegacyRunValueName}", ex);
+        }
     }
 
     public static string BuildTaskXml(string exePath, string userSid, string arguments = AutostartArg)
@@ -193,7 +212,10 @@ internal static class WindowsAutostartManager
         {
             userSid = WindowsIdentity.GetCurrent().User?.Value;
         }
-        catch { }
+        catch (Exception ex)
+        {
+            LogDiag("Failed to read current WindowsIdentity SID", ex);
+        }
 
         string effectiveUser = string.IsNullOrWhiteSpace(userSid)
             ? $"{Environment.UserDomainName}\\{Environment.UserName}"
@@ -233,7 +255,10 @@ internal static class WindowsAutostartManager
                 if (File.Exists(tempXmlPath))
                     File.Delete(tempXmlPath);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                LogDiag($"Failed to remove temp task XML {tempXmlPath}", ex);
+            }
         }
     }
 
@@ -277,17 +302,22 @@ internal static class WindowsAutostartManager
             if (!exited)
             {
 #if NET5_0_OR_GREATER
-                try { proc.Kill(entireProcessTree: true); } catch { }
+                try { proc.Kill(entireProcessTree: true); }
+                catch (Exception ex) { LogDiag("Failed to kill timed-out schtasks.exe process tree", ex); }
 #else
-                try { proc.Kill(); } catch { }
+                try { proc.Kill(); }
+                catch (Exception ex) { LogDiag("Failed to kill timed-out schtasks.exe", ex); }
 #endif
-                try { proc.WaitForExit(2000); } catch { }
+                try { proc.WaitForExit(2000); }
+                catch (Exception ex) { LogDiag("WaitForExit after schtasks.exe kill failed", ex); }
             }
 
             string stdOut = "";
             string stdErr = "";
-            try { if (stdoutTask.Wait(2000)) stdOut = stdoutTask.Result; } catch { }
-            try { if (stderrTask.Wait(2000)) stdErr = stderrTask.Result; } catch { }
+            try { if (stdoutTask.Wait(2000)) stdOut = stdoutTask.Result; }
+            catch (Exception ex) { LogDiag("Failed to drain schtasks.exe stdout", ex); }
+            try { if (stderrTask.Wait(2000)) stdErr = stderrTask.Result; }
+            catch (Exception ex) { LogDiag("Failed to drain schtasks.exe stderr", ex); }
 
             if (!exited)
                 return (-2, stdOut.Trim(), "schtasks.exe timed out");

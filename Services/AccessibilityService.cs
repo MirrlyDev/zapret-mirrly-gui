@@ -18,8 +18,9 @@ public static class AccessibilityService
         {
             return _uiSettings.AnimationsEnabled;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Debug("AccessibilityService", "Не удалось прочитать UISettings.AnimationsEnabled", ex);
             return true;
         }
     }
@@ -40,9 +41,10 @@ public static class AccessibilityService
                 message,
                 "MirrlyStatusAnnouncement");
         }
-        catch
+        catch (Exception ex)
         {
             // Screen-reader bridge may not be attached on headless builds.
+            AppLogger.Debug("AccessibilityService", "Не удалось отправить UI Automation объявление", ex);
         }
     }
 }

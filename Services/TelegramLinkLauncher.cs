@@ -78,9 +78,10 @@ public static class TelegramLinkLauncher
                 return true;
             }
         }
-        catch
+        catch (Exception ex)
         {
             // Fall through to verified registry & install-path candidates.
+            AppLogger.Debug("TelegramLinkLauncher", "Не удалось прочитать UserChoice для tg://", ex);
         }
 
         // Stage 3: Scan Windows registry tg:// and *.tg shell commands for existing executables.
@@ -146,8 +147,9 @@ public static class TelegramLinkLauncher
             {
                 procs = Process.GetProcessesByName(procName);
             }
-            catch
+            catch (Exception ex)
             {
+                AppLogger.Debug("TelegramLinkLauncher", $"Не удалось перечислить процессы {procName}", ex);
                 continue;
             }
 
@@ -165,8 +167,9 @@ public static class TelegramLinkLauncher
                         results.Add(path);
                     }
                 }
-                catch
+                catch (Exception ex)
                 {
+                    AppLogger.Debug("TelegramLinkLauncher", $"Не удалось прочитать путь процесса {procName}", ex);
                 }
                 finally
                 {
@@ -193,8 +196,9 @@ public static class TelegramLinkLauncher
                 if (!string.IsNullOrWhiteSpace(exe) && File.Exists(exe) && seen.Add(exe))
                     results.Add(exe);
             }
-            catch
+            catch (Exception ex)
             {
+                AppLogger.Debug("TelegramLinkLauncher", "Не удалось обработать кандидата Telegram из реестра", ex);
             }
         }
 
@@ -294,8 +298,9 @@ public static class TelegramLinkLauncher
         {
             return proc.MainModule?.FileName;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Debug("TelegramLinkLauncher", "Не удалось получить MainModule.FileName", ex);
             return null;
         }
     }
@@ -314,8 +319,9 @@ public static class TelegramLinkLauncher
             psi.ArgumentList.Add(tgUrl);
             return Process.Start(psi) != null;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("TelegramLinkLauncher", $"Не удалось запустить клиент Telegram для ссылки tg://", ex);
             return false;
         }
     }

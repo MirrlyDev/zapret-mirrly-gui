@@ -127,6 +127,7 @@ public sealed partial class SettingsPage : Page
             AutoConnectBypassOnStartToggle.IsOn = SettingsManager.Instance.AutoConnectBypassOnStart;
             MinimizeToTrayOnCloseToggle.IsOn = SettingsManager.Instance.MinimizeToTrayOnClose;
             MinimizeToTrayOnMinimizeToggle.IsOn = SettingsManager.Instance.MinimizeToTrayOnMinimize;
+            AutoDetectIspToggle.IsOn = SettingsManager.Instance.AutoDetectIsp;
             AutoCheckGuiUpdatesToggle.IsOn = SettingsManager.Instance.AutoCheckGuiUpdates;
             string updateChannel = AppUpdateService.NormalizeUpdateChannel(SettingsManager.Instance.UpdateChannel);
             foreach (ComboBoxItem item in UpdateChannelComboBox.Items)
@@ -183,7 +184,10 @@ public sealed partial class SettingsPage : Page
                     }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("SettingsPage", "Не удалось получить список сетевых интерфейсов", ex);
+            }
             BindInterfaceComboBox.ItemsSource = interfaces;
 
             var bindInterface = SettingsManager.Instance.BindInterface;
@@ -359,8 +363,9 @@ public sealed partial class SettingsPage : Page
                     HostsVersionBadgeText.Text = LocalizationService.T("НЕТ ЗАПИСЕЙ", "NO ENTRIES");
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                AppLogger.Warn("SettingsPage", $"Файл hosts недоступен для чтения ({hostsFile})", ex);
                 HostsUpdateStatusText.Text = LocalizationService.T(
                     "Файл hosts недоступен для чтения",
                     "hosts file could not be read");
@@ -405,8 +410,20 @@ public sealed partial class SettingsPage : Page
         {
             _ = Task.Run(() =>
             {
-                ZapretService.ApplyConfigChangesToActiveBypass(rebuildServiceCommandLine: false, syncActiveFakes: true);
-                DispatcherQueue.TryEnqueue(UpdateServiceStatusInSettings);
+                var applyRes = ZapretService.ApplyConfigChangesToActiveBypass(rebuildServiceCommandLine: false, syncActiveFakes: true);
+                DispatcherQueue.TryEnqueue(() =>
+                {
+                    UpdateServiceStatusInSettings();
+                    if (!string.IsNullOrEmpty(applyRes.Error))
+                    {
+                        AnimationHelper.ShowInlineBannerAsync(
+                            SettingsInlineBanner,
+                            SettingsInlineLabel,
+                            LocalizationService.T($"UDP-фейки обновлены, но возникла ошибка применения: {applyRes.Error}", $"UDP fakes updated, but apply failed: {applyRes.Error}"),
+                            isError: true,
+                            durationMs: 5000);
+                    }
+                });
             });
         }
 
@@ -486,16 +503,56 @@ public sealed partial class SettingsPage : Page
 
     private void OpenRootFolderBtn_Click(object sender, RoutedEventArgs e)
     {
-        var root = ZapretService.FindZapretRoot();
-        if (Directory.Exists(root))
-            Process.Start("explorer.exe", $"\"{root}\"");
+        try
+        {
+            var root = ZapretService.FindZapretRoot();
+            if (!Directory.Exists(root))
+            {
+                AnimationHelper.ShowInlineBannerAsync(
+                    SettingsInlineBanner,
+                    SettingsInlineLabel,
+                    LocalizationService.T($"Папка zapret не найдена: {root}", $"zapret folder not found: {root}"),
+                    isError: true);
+                return;
+            }
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{root}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("SettingsPage", "Не удалось открыть папку zapret", ex);
+            AnimationHelper.ShowInlineBannerAsync(
+                SettingsInlineBanner,
+                SettingsInlineLabel,
+                LocalizationService.T($"Не удалось открыть папку zapret: {ex.Message}", $"Failed to open zapret folder: {ex.Message}"),
+                isError: true);
+        }
     }
 
     private void OpenListsFolderBtn_Click(object sender, RoutedEventArgs e)
     {
-        var listsDir = ZapretService.FindListsDirectory();
-        if (Directory.Exists(listsDir))
-            Process.Start("explorer.exe", $"\"{listsDir}\"");
+        try
+        {
+            var listsDir = ZapretService.FindListsDirectory();
+            if (!Directory.Exists(listsDir))
+            {
+                AnimationHelper.ShowInlineBannerAsync(
+                    SettingsInlineBanner,
+                    SettingsInlineLabel,
+                    LocalizationService.T($"Папка lists не найдена: {listsDir}", $"lists folder not found: {listsDir}"),
+                    isError: true);
+                return;
+            }
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{listsDir}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("SettingsPage", "Не удалось открыть папку lists", ex);
+            AnimationHelper.ShowInlineBannerAsync(
+                SettingsInlineBanner,
+                SettingsInlineLabel,
+                LocalizationService.T($"Не удалось открыть папку lists: {ex.Message}", $"Failed to open lists folder: {ex.Message}"),
+                isError: true);
+        }
     }
 
     private void AutoPathsToggle_Toggled(object sender, RoutedEventArgs e)
@@ -544,7 +601,11 @@ public sealed partial class SettingsPage : Page
                 t.Join();
                 return selectedPath;
             }
-            catch { return null; }
+            catch (Exception ex)
+            {
+                AppLogger.Error("SettingsPage", $"Ошибка диалога выбора папки ({title})", ex);
+                return null;
+            }
         });
     }
 
@@ -614,6 +675,7 @@ public sealed partial class SettingsPage : Page
         }
         catch (Exception ex)
         {
+            AppLogger.Error("SettingsPage", "Ошибка создания резервной копии ZIP", ex);
             AnimationHelper.ShowInlineBannerAsync(
                 SettingsInlineBanner,
                 SettingsInlineLabel,
@@ -622,8 +684,24 @@ public sealed partial class SettingsPage : Page
         }
         finally
         {
-            try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { }
-            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+            try
+            {
+                if (File.Exists(tempZip))
+                    File.Delete(tempZip);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("SettingsPage", $"Не удалось удалить временный архив {tempZip}", ex);
+            }
+            try
+            {
+                if (Directory.Exists(tempDir))
+                    Directory.Delete(tempDir, true);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("SettingsPage", $"Не удалось удалить временную папку {tempDir}", ex);
+            }
         }
     }
 
@@ -681,6 +759,10 @@ public sealed partial class SettingsPage : Page
         if (importResult.RestoredSettings)
         {
             LocalizationService.SetLanguage(SettingsManager.Instance.AppLanguage, notify: false);
+            if (!SettingsManager.Instance.AutoDetectIsp)
+                IspService.ClearCache();
+            else
+                IspService.NotifyStateChanged();
             LoadAllSettingsFromDisk();
             if (App.Current is App myApp && myApp.MainWindowInstance != null)
             {
@@ -823,12 +905,13 @@ public sealed partial class SettingsPage : Page
             string prevIpsetStatus = PresetManager.GetIpsetStatus();
             bool prevAutoHostlist = SettingsManager.Instance.AutoHostlist;
             bool prevUseAutoPaths = SettingsManager.Instance.UseAutoPaths;
+            bool prevAutoDetectIsp = SettingsManager.Instance.AutoDetectIsp;
             string prevZapretRoot = SettingsManager.Instance.CustomZapretRoot ?? "";
             string prevListsPath = SettingsManager.Instance.CustomListsPath ?? "";
 
             string targetIpset = IpsetLoadedRadio.IsChecked == true ? "loaded"
                 : IpsetNoneRadio.IsChecked == true ? "none" : "any";
-            PresetManager.SetIpsetMode(targetIpset);
+            bool ipsetOk = PresetManager.SetIpsetMode(targetIpset);
 
             var updateCheckFile = Path.Combine(root, "utils", "check_updates.enabled");
             if (AutoUpdateToggle.IsOn)
@@ -853,6 +936,7 @@ public sealed partial class SettingsPage : Page
             SettingsManager.Instance.AutostartOnboardingCompleted = true;
             SettingsManager.Instance.MinimizeToTrayOnClose = MinimizeToTrayOnCloseToggle.IsOn;
             SettingsManager.Instance.MinimizeToTrayOnMinimize = MinimizeToTrayOnMinimizeToggle.IsOn;
+            SettingsManager.Instance.AutoDetectIsp = AutoDetectIspToggle.IsOn;
             SettingsManager.Instance.AutoCheckGuiUpdates = AutoCheckGuiUpdatesToggle.IsOn;
             SettingsManager.Instance.UpdateChannel = AppUpdateService.NormalizeUpdateChannel(
                 (UpdateChannelComboBox.SelectedItem as ComboBoxItem)?.Tag as string);
@@ -902,7 +986,21 @@ public sealed partial class SettingsPage : Page
             }
             RefreshLocalizedDynamicLabels();
 
-            SettingsManager.Save();
+            bool saveOk = SettingsManager.TrySave(out var saveError);
+
+            if (prevAutoDetectIsp != SettingsManager.Instance.AutoDetectIsp)
+            {
+                if (!SettingsManager.Instance.AutoDetectIsp)
+                {
+                    IspService.ClearCache();
+                    AppLogger.Info("ISP", "Автоопределение провайдера отключено пользователем; кэш очищен.");
+                }
+                else
+                {
+                    IspService.NotifyStateChanged();
+                    AppLogger.Info("ISP", "Автоопределение провайдера включено пользователем.");
+                }
+            }
 
             bool pathsChanged = prevUseAutoPaths != SettingsManager.Instance.UseAutoPaths ||
                                 !string.Equals(prevZapretRoot, SettingsManager.Instance.CustomZapretRoot, StringComparison.OrdinalIgnoreCase) ||
@@ -920,13 +1018,47 @@ public sealed partial class SettingsPage : Page
             {
                 _ = Task.Run(() =>
                 {
-                    ZapretService.ApplyConfigChangesToActiveBypass(rebuildServiceCommandLine: cliConfigChanged);
-                    DispatcherQueue.TryEnqueue(UpdateServiceStatusInSettings);
+                    var applyRes = ZapretService.ApplyConfigChangesToActiveBypass(rebuildServiceCommandLine: cliConfigChanged);
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        UpdateServiceStatusInSettings();
+                        if (!string.IsNullOrEmpty(applyRes.Error))
+                        {
+                            AnimationHelper.ShowInlineBannerAsync(
+                                SettingsInlineBanner,
+                                SettingsInlineLabel,
+                                LocalizationService.T($"Настройки сохранены, но возникла ошибка применения: {applyRes.Error}", $"Settings saved, but apply failed: {applyRes.Error}"),
+                                isError: true,
+                                durationMs: 5000);
+                        }
+                    });
                 });
                 if (pathsChanged || ipsetChanged)
                     AssetsExtractor.NotifyListsUpdatedExternally();
             }
-            if (!autostartOk && !string.IsNullOrWhiteSpace(autostartError))
+            if (!saveOk)
+            {
+                AnimationHelper.ShowInlineBannerAsync(
+                    SettingsInlineBanner,
+                    SettingsInlineLabel,
+                    LocalizationService.T(
+                        $"Не удалось сохранить settings.json: {saveError}",
+                        $"Failed to save settings.json: {saveError}"),
+                    isError: true,
+                    durationMs: 5000);
+            }
+            else if (!ipsetOk)
+            {
+                AnimationHelper.ShowInlineBannerAsync(
+                    SettingsInlineBanner,
+                    SettingsInlineLabel,
+                    LocalizationService.T(
+                        $"Настройки сохранены, но режим ipset ({targetIpset}) не удалось применить. Проверьте журнал.",
+                        $"Settings saved, but ipset mode ({targetIpset}) could not be applied. Check the log."),
+                    isError: true,
+                    durationMs: 5000);
+            }
+            else if (!autostartOk && !string.IsNullOrWhiteSpace(autostartError))
             {
                 AnimationHelper.ShowInlineBannerAsync(
                     SettingsInlineBanner,
@@ -957,6 +1089,7 @@ public sealed partial class SettingsPage : Page
         }
         catch (Exception ex)
         {
+            AppLogger.Error("SettingsPage", "Ошибка сохранения настроек", ex);
             AnimationHelper.ShowInlineBannerAsync(
                 SettingsInlineBanner,
                 SettingsInlineLabel,

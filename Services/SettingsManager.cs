@@ -10,6 +10,8 @@ namespace ZapretMirrlyGUI.Services;
 public class AppSettings
 {
     public string LastSelectedPreset { get; set; } = "general.bat";
+    // Diagnostics & network privacy settings
+    public bool AutoDetectIsp { get; set; } = true;
     public string DiagnosticsTestType { get; set; } = "standard";
     public string DiagnosticsRunMode { get; set; } = "all";
     public string DiagnosticsTimeout { get; set; } = "5";
@@ -155,13 +157,15 @@ public static class SettingsManager
                 File.Replace(tmpPath, targetPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
                 return;
             }
-            catch (FileNotFoundException)
+            catch (FileNotFoundException ex)
             {
                 // Target file disappeared concurrently; fall back to overwrite move.
+                AppLogger.Debug("SettingsManager", $"AtomicReplaceFile target vanished before replace: {targetPath}", ex);
             }
             catch (IOException ex) when (ex.HResult == unchecked((int)0x80070001) || ex.HResult == unchecked((int)0x80070032))
             {
                 // Filesystem does not support File.Replace (ERROR_INVALID_FUNCTION / ERROR_NOT_SUPPORTED).
+                AppLogger.Debug("SettingsManager", $"AtomicReplaceFile falling back to File.Move for {targetPath}", ex);
             }
         }
 
@@ -306,10 +310,11 @@ public static class SettingsManager
         }
         catch (Exception ex)
         {
-            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+            CleanupTempFile(tmpPath, "TryReplaceSettingsFromValidatedFile");
             error = LocalizationService.T(
                 $"Не удалось заменить рабочий settings.json: {ex.Message}",
                 $"Failed to replace working settings.json: {ex.Message}");
+            AppLogger.Error("SettingsManager", $"Не удалось заменить рабочий settings.json ({targetPath})", ex);
             return false;
         }
     }
@@ -325,12 +330,13 @@ public static class SettingsManager
         }
         else
         {
-            ZapretService.Log($"[SETTINGS ERROR] Не удалось загрузить {FilePath}: {error}");
+            AppLogger.Error("SettingsManager", $"Не удалось загрузить {FilePath}: {error}");
         }
     }
 
-    public static void Save()
+    public static bool TrySave(out string? error)
     {
+        error = null;
         string tmpPath = Path.Combine(FolderPath, $"settings.json.tmp.{Guid.NewGuid():N}");
         try
         {
@@ -349,11 +355,32 @@ public static class SettingsManager
             }
 
             AtomicReplaceFile(tmpPath, FilePath);
+            return true;
         }
         catch (Exception ex)
         {
-            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
-            ZapretService.Log($"[SETTINGS ERROR] Не удалось сохранить {FilePath}: {ex.Message}");
+            CleanupTempFile(tmpPath, "TrySave");
+            error = $"{ex.GetType().Name}: {ex.Message}";
+            AppLogger.Error("SettingsManager", $"Не удалось сохранить {FilePath}", ex);
+            return false;
+        }
+    }
+
+    public static void Save()
+    {
+        _ = TrySave(out _);
+    }
+
+    private static void CleanupTempFile(string tmpPath, string operation)
+    {
+        try
+        {
+            if (File.Exists(tmpPath))
+                File.Delete(tmpPath);
+        }
+        catch (Exception cleanupEx)
+        {
+            AppLogger.Warn("SettingsManager", $"Не удалось удалить временный файл {tmpPath} ({operation})", cleanupEx);
         }
     }
 }

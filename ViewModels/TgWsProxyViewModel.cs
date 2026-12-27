@@ -401,7 +401,10 @@ public partial class TgWsProxyViewModel : ObservableObject
             package.SetText(link);
             Clipboard.SetContent(package);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("TgWsProxyViewModel", "Не удалось скопировать ссылку tg:// в буфер обмена", ex);
+        }
     }
 
     [RelayCommand]

@@ -59,7 +59,10 @@ public static class PresetManager
                 AssetsExtractor.ExtractEverythingIfNeeded(force: true);
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("PresetManager", "Ошибка проверки/создания пользовательских списков", ex);
+        }
     }
 
     /// <summary>
@@ -82,7 +85,10 @@ public static class PresetManager
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("PresetManager", "Ошибка нормализации файлов utils/*.enabled", ex);
+        }
     }
 
     // ── Game Filter (Flowseal v2.0.0 multi-line utils/game_filter.enabled) ───
@@ -140,7 +146,10 @@ public static class PresetManager
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("PresetManager", $"Не удалось прочитать {file}", ex);
+        }
 
         return new GameFilterConfig(mode, tcpRange, udpRange);
     }
@@ -211,7 +220,10 @@ public static class PresetManager
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("PresetManager", $"Не удалось прочитать {file}", ex);
+        }
 
         return "disabled";
     }
@@ -272,8 +284,9 @@ public static class PresetManager
             if (raw.Contains("203.0.113.113/32", StringComparison.OrdinalIgnoreCase)) return "none";
             return "loaded";
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("PresetManager", $"Не удалось определить режим ipset ({listFile})", ex);
             return "none";
         }
     }
@@ -320,7 +333,10 @@ public static class PresetManager
                 return false;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Error("PresetManager", $"Не удалось переключить режим ipset на {targetMode}", ex);
+        }
 
         return false;
     }
@@ -364,7 +380,10 @@ public static class PresetManager
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("PresetManager", $"Не удалось прочитать список UDP-фейков в {binDir}", ex);
+        }
 
         return new ActiveFakesInfo(currentDiscord, currentGame, available);
     }
@@ -386,8 +405,9 @@ public static class PresetManager
             File.Copy(src, dst, overwrite: true);
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Error("PresetManager", $"Не удалось заменить активный UDP-фейк ({dst} <- {src})", ex);
             return false;
         }
     }
@@ -401,8 +421,9 @@ public static class PresetManager
             var hash = SHA256.HashData(stream);
             return Convert.ToHexString(hash);
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Debug("PresetManager", $"Не удалось вычислить SHA-256 для {filePath}", ex);
             return null;
         }
     }
@@ -577,7 +598,7 @@ public static class PresetManager
         }
         catch (Exception ex)
         {
-            System.Diagnostics.Debug.WriteLine($"[PRESET ERROR] Не удалось распарсить пресет {batchFilename}: {ex.Message}");
+            AppLogger.Error("PresetManager", $"Не удалось распарсить пресет {batchFilename}", ex);
             return "";
         }
     }
@@ -659,7 +680,10 @@ public static class PresetManager
                 if (!File.Exists(autoListFile))
                     File.WriteAllText(autoListFile, "", ListFileHelper.Utf8NoBom);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("PresetManager", $"Не удалось подготовить файл {autoListFile}", ex);
+            }
 
             string listsPrefix = forService ? @"..\lists\" : listsDir.TrimEnd('\\', '/') + @"\";
             string autoArgPath = listsPrefix + "autohostlist.txt";
@@ -715,17 +739,26 @@ public static class PresetManager
                     var v4 = props.GetIPv4Properties();
                     if (v4 != null && v4.Index > 0) return v4.Index;
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    AppLogger.Debug("PresetManager", $"IPv4 properties unavailable for interface {ni.Name}", ex);
+                }
 
                 try
                 {
                     var v6 = props.GetIPv6Properties();
                     if (v6 != null && v6.Index > 0) return v6.Index;
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    AppLogger.Debug("PresetManager", $"IPv6 properties unavailable for interface {ni.Name}", ex);
+                }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("PresetManager", $"Не удалось определить индекс сетевого интерфейса '{interfaceName}'", ex);
+        }
 
         return null;
     }

@@ -487,7 +487,7 @@ public partial class DashboardViewModel : ObservableObject
         var winner = DiagnosticResultManager.BestPresets[0];
         WinnerPresetName = winner.PresetName;
 
-        string isp = !IspService.IsUnknownIsp(IspService.CachedIspName)
+        string isp = SettingsManager.Instance.AutoDetectIsp && !IspService.IsUnknownIsp(IspService.CachedIspName)
             ? LocalizationService.T($"  •  Провайдер: {IspService.CachedIspName}", $"  •  ISP: {IspService.CachedIspName}")
             : "";
         WinnerStatsText = $"{winner.SummaryText}{isp}";

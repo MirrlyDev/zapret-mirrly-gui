@@ -211,7 +211,8 @@ public static class DiagnosticEngine
                 {
                     failedConfigs.Add(preset);
                     Log(scopedProgress, $"[SKIP] Стратегия '{preset}' не запустилась (winws2.exe недоступен).", isError: true);
-                    try { if (winws != null && !winws.HasExited) winws.Kill(true); } catch { }
+                    try { if (winws != null && !winws.HasExited) winws.Kill(true); }
+                    catch (Exception ex) { AppLogger.Warn("DiagnosticEngine", $"Не удалось остановить неудавшийся процесс для пресета '{preset}'", ex); }
                     continue;
                 }
 
@@ -236,7 +237,8 @@ public static class DiagnosticEngine
                         DiagnosticEventType.PresetFinished, "", PresetName: preset, Result: result));
                 }
 
-                try { if (!winws.HasExited) winws.Kill(true); } catch { }
+                try { if (!winws.HasExited) winws.Kill(true); }
+                catch (Exception ex) { AppLogger.Warn("DiagnosticEngine", $"Не удалось остановить winws2.exe после теста '{preset}'", ex); }
             }
 
             ct.ThrowIfCancellationRequested();
@@ -798,7 +800,8 @@ public static class DiagnosticEngine
         }
         catch (OperationCanceledException)
         {
-            try { proc.Kill(entireProcessTree: true); } catch { }
+            try { proc.Kill(entireProcessTree: true); }
+            catch (Exception ex) { AppLogger.Debug("DiagnosticEngine", "Не удалось завершить процесс curl при отмене/таймауте", ex); }
             if (ct.IsCancellationRequested)
                 throw;
             return ("", "curl timed out", -1);
@@ -813,7 +816,8 @@ public static class DiagnosticEngine
             using var ping = new Ping();
             using var reg = ct.Register(() =>
             {
-                try { ping.SendAsyncCancel(); } catch { }
+                try { ping.SendAsyncCancel(); }
+                catch (Exception ex) { AppLogger.Debug("DiagnosticEngine", "SendAsyncCancel skipped", ex); }
             });
             var reply = await ping.SendPingAsync(host, timeoutMs);
             ct.ThrowIfCancellationRequested();
@@ -823,8 +827,9 @@ public static class DiagnosticEngine
         {
             throw;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Debug("DiagnosticEngine", $"Ping failed for {host}", ex);
             return -1;
         }
     }
@@ -1009,8 +1014,9 @@ public static class DiagnosticEngine
             File.WriteAllLines(reportFile, lines, Encoding.UTF8);
             return reportFile;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Error("DiagnosticEngine", "Не удалось сохранить отчёт диагностики", ex);
             return null;
         }
     }
@@ -1042,6 +1048,14 @@ public static class DiagnosticEngine
 
     private static void TryDelete(string path)
     {
-        try { if (File.Exists(path)) File.Delete(path); } catch { }
+        try
+        {
+            if (File.Exists(path))
+                File.Delete(path);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("DiagnosticEngine", $"Не удалось удалить временный файл {path}", ex);
+        }
     }
 }

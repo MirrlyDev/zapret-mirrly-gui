@@ -116,8 +116,9 @@ public static class Win32ServiceManager
             if (string.IsNullOrWhiteSpace(raw)) return null;
             return Environment.ExpandEnvironmentVariables(raw.Trim());
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Debug("Win32ServiceManager", $"Не удалось прочитать ImagePath службы {serviceName}", ex);
             return null;
         }
     }
@@ -149,8 +150,9 @@ public static class Win32ServiceManager
         {
             return $"{new Win32Exception(errorCode).Message} (Win32 {errorCode})";
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Debug("Win32ServiceManager", $"Не удалось получить описание ошибки Win32 {errorCode}", ex);
             return $"Win32 error {errorCode}";
         }
     }

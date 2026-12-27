@@ -394,7 +394,8 @@ public sealed partial class TrayWindow : Window
         _autoPingTimer.Stop();
         ZapretService.OnStatusChanged -= ZapretService_OnStatusChanged;
         TgWsProxyService.OnStatusChanged -= TgWsProxyService_OnStatusChanged;
-        try { AppWindow.Hide(); } catch { }
+        try { AppWindow.Hide(); }
+        catch (Exception ex) { AppLogger.Debug("TrayWindow", "AppWindow.Hide failed", ex); }
     }
 
     private async void PowerButton_Click(object sender, RoutedEventArgs e)

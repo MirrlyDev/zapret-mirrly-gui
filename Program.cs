@@ -57,7 +57,10 @@ public static class Program
                         if (msg != 0)
                             PostMessageW(HWND_BROADCAST, msg, IntPtr.Zero, IntPtr.Zero);
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        AppLogger.Warn("Program", "Не удалось отправить сообщение восстановления существующему экземпляру", ex);
+                    }
                 }
                 _singleInstanceMutex.Dispose();
                 _singleInstanceMutex = null;
@@ -91,7 +94,10 @@ public static class Program
             {
                 MessageBoxW(IntPtr.Zero, msg, "Zapret Mirrly GUI — Ошибка запуска", MB_OK | MB_ICONERROR);
             }
-            catch { }
+            catch (Exception uiEx)
+            {
+                System.Diagnostics.Debug.WriteLine($"[Program] MessageBoxW failed: {uiEx.GetType().Name}: {uiEx.Message}");
+            }
         }
     }
 
@@ -115,9 +121,10 @@ public static class Program
             File.AppendAllText(logPath, entry);
             return logPath;
         }
-        catch
+        catch (Exception logEx)
         {
-            return "(не удалось записать лог)";
+            System.Diagnostics.Debug.WriteLine($"[Program] WriteStartupCrashLog failed: {logEx.GetType().Name}: {logEx.Message}");
+            return $"(не удалось записать лог: {logEx.GetType().Name})";
         }
     }
 
@@ -134,12 +141,29 @@ public static class Program
         {
             if (_singleInstanceMutex != null)
             {
-                try { _singleInstanceMutex.ReleaseMutex(); } catch { }
-                try { _singleInstanceMutex.Dispose(); } catch { }
+                try
+                {
+                    _singleInstanceMutex.ReleaseMutex();
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Debug("Program", "ReleaseMutex skipped", ex);
+                }
+                try
+                {
+                    _singleInstanceMutex.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Debug("Program", "Mutex Dispose skipped", ex);
+                }
                 _singleInstanceMutex = null;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Debug("Program", "ReleaseSingleInstanceMutex failed", ex);
+        }
     }
 
     public static bool TryRelaunchAsAdministrator(string[]? originalArgs, out string? error)
@@ -209,7 +233,10 @@ public static class Program
                 _singleInstanceMutex = null;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("Program", "Не удалось повторно захватить single-instance mutex", ex);
+        }
     }
 
     public static bool IsAdministrator()

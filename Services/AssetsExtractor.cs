@@ -120,8 +120,9 @@ public static class AssetsExtractor
         {
             return Directory.EnumerateFiles(listsDir, "*.txt").Any();
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("AssetsExtractor", $"Не удалось проверить наличие .txt списков в {listsDir}", ex);
             return false;
         }
     }
@@ -150,7 +151,10 @@ public static class AssetsExtractor
                     versionChanged = false;
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("AssetsExtractor", $"Не удалось прочитать {versionFile}", ex);
+            }
         }
 
         var activeListsDir = ZapretService.FindListsDirectory();
@@ -243,7 +247,10 @@ public static class AssetsExtractor
             {
                 File.WriteAllText(versionFile, currentVersion);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("AssetsExtractor", $"Не удалось записать {versionFile}", ex);
+            }
         }
     }
 
@@ -267,9 +274,10 @@ public static class AssetsExtractor
             using var fileStream = File.Create(destDll);
             stream.CopyTo(fileStream);
         }
-        catch
+        catch (Exception ex)
         {
             // DLL may already be loaded in-process during forced reset; keep existing loaded binary.
+            AppLogger.Warn("AssetsExtractor", $"Не удалось перезаписать {destDll} (возможно, библиотека уже загружена)", ex);
         }
     }
 
@@ -498,7 +506,14 @@ public static class AssetsExtractor
                 else
                 {
                     long localSize = 0;
-                    try { localSize = new FileInfo(localPath).Length; } catch { }
+                    try
+                    {
+                        localSize = new FileInfo(localPath).Length;
+                    }
+                    catch (Exception ex)
+                    {
+                        AppLogger.Warn("AssetsExtractor", $"Не удалось получить размер файла {localPath}", ex);
+                    }
 
                     if (localSize > Math.Max(entry.Length * 4L + 4096L, 262_144L))
                     {
@@ -508,7 +523,14 @@ public static class AssetsExtractor
                     {
                         string bundledText = ReadZipEntryUtf8(entry);
                         string localText = "";
-                        try { localText = ListFileHelper.ReadNormalizedText(localPath); } catch { }
+                        try
+                        {
+                            localText = ListFileHelper.ReadNormalizedText(localPath);
+                        }
+                        catch (Exception ex)
+                        {
+                            AppLogger.Warn("AssetsExtractor", $"Не удалось прочитать локальный список {localPath}", ex);
+                        }
                         differs = !ListFileHelper.AreContentsEquivalent(localText, bundledText);
                     }
                 }
@@ -535,8 +557,9 @@ public static class AssetsExtractor
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Error("AssetsExtractor", "Ошибка проверки отложенной миграции списков", ex);
             return null;
         }
 
@@ -742,8 +765,9 @@ public static class AssetsExtractor
         {
             return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Debug("AssetsExtractor", $"Не удалось прочитать атрибуты {path}", ex);
             return false;
         }
     }

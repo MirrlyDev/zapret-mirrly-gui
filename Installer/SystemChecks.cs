@@ -163,8 +163,9 @@ internal static class SystemChecks
                    File.Exists(Path.Combine(sys32, "vcruntime140_1.dll")) &&
                    File.Exists(Path.Combine(sys32, "msvcp140.dll"));
         }
-        catch
+        catch (Exception ex)
         {
+            InstallEngine.WriteDiagnosticLog("CHECKS", "VC++ Redistributable check failed", ex);
             return false;
         }
     }
@@ -176,8 +177,9 @@ internal static class SystemChecks
             using var sc = new ServiceController(serviceName);
             return sc.Status == ServiceControllerStatus.Running;
         }
-        catch
+        catch (Exception ex)
         {
+            InstallEngine.WriteDiagnosticLog("CHECKS", $"Service status check failed for '{serviceName}'", ex);
             return false;
         }
     }
@@ -224,8 +226,9 @@ internal static class SystemChecks
                 current = Path.GetDirectoryName(current);
             }
         }
-        catch
+        catch (Exception ex)
         {
+            InstallEngine.WriteDiagnosticLog("CHECKS", $"Reparse point path scan failed for '{fullPath}'", ex);
             return true;
         }
 
@@ -240,8 +243,9 @@ internal static class SystemChecks
                 return false;
             return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
         }
-        catch
+        catch (Exception ex)
         {
+            InstallEngine.WriteDiagnosticLog("CHECKS", $"Reparse point attribute check failed for '{path}'", ex);
             return true;
         }
     }
@@ -254,7 +258,10 @@ internal static class SystemChecks
             if (SHGetKnownFolderPath(folderId, 0, IntPtr.Zero, out pszPath) == 0 && pszPath != IntPtr.Zero)
                 return Marshal.PtrToStringUni(pszPath);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            InstallEngine.WriteDiagnosticLog("CHECKS", $"SHGetKnownFolderPath failed for {folderId}", ex);
+        }
         finally
         {
             if (pszPath != IntPtr.Zero)
@@ -274,7 +281,10 @@ internal static class SystemChecks
                 string norm = NormalizeDirectoryPath(candidate!);
                 list.Add(norm);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                InstallEngine.WriteDiagnosticLog("CHECKS", $"Failed to normalize protected folder '{candidate}'", ex);
+            }
         }
 
         foreach (Guid id in ProtectedKnownFolderIds)
@@ -515,7 +525,10 @@ internal static class SystemChecks
                 if (Directory.Exists(tempDir))
                     Directory.Delete(tempDir, true);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                InstallEngine.WriteDiagnosticLog("CHECKS", $"Failed to delete VC++ temp folder '{tempDir}'", ex);
+            }
         }
     }
 

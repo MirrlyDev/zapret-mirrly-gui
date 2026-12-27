@@ -67,7 +67,11 @@ public static class ZapretService
             lock (_processLock)
             {
                 try { return _runningProcess != null && !_runningProcess.HasExited; }
-                catch { return false; }
+                catch (Exception ex)
+                {
+                    AppLogger.Debug("ZapretService", "IsRunning handle check failed", ex);
+                    return false;
+                }
             }
         }
     }
@@ -85,7 +89,11 @@ public static class ZapretService
             lock (_processLock)
             {
                 try { return _runningProcess != null && !_runningProcess.HasExited ? _runningProcess.Id : null; }
-                catch { return null; }
+                catch (Exception ex)
+                {
+                    AppLogger.Debug("ZapretService", "ActiveProcessId handle check failed", ex);
+                    return null;
+                }
             }
         }
     }
@@ -98,8 +106,9 @@ public static class ZapretService
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
             return Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Debug("ZapretService", "OEM code page unavailable, falling back to UTF-8", ex);
             return Encoding.UTF8;
         }
     }
@@ -111,7 +120,10 @@ public static class ZapretService
             if (task.Wait(drainMs) && task.IsCompletedSuccessfully)
                 return task.Result;
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("ZapretService", "Ошибка чтения вывода консольного процесса", ex);
+        }
         return "";
     }
 
@@ -153,17 +165,22 @@ public static class ZapretService
             var consoleEnc = GetConsoleProcessEncoding();
             if (!exited)
             {
-                try { proc.Kill(entireProcessTree: true); } catch { }
-                try { proc.WaitForExit(2000); } catch { }
+                try { proc.Kill(entireProcessTree: true); }
+                catch (Exception ex) { AppLogger.Warn("ZapretService", $"Не удалось завершить зависший повышенный процесс {fileName}", ex); }
+                try { proc.WaitForExit(2000); }
+                catch (Exception ex) { AppLogger.Debug("ZapretService", $"WaitForExit after kill failed for {fileName}", ex); }
                 string partial = "";
-                try { if (File.Exists(tmpOut)) partial = File.ReadAllText(tmpOut, consoleEnc).Trim(); } catch { }
+                try { if (File.Exists(tmpOut)) partial = File.ReadAllText(tmpOut, consoleEnc).Trim(); }
+                catch (Exception ex) { AppLogger.Warn("ZapretService", $"Не удалось прочитать частичный вывод {tmpOut}", ex); }
                 return new CommandExecutionResult(-1, partial, "", true, $"Превышен таймаут запуска {fileName} ({timeoutMs} мс)");
             }
 
             int exitCode = 0;
-            try { exitCode = proc.ExitCode; } catch { }
+            try { exitCode = proc.ExitCode; }
+            catch (Exception ex) { AppLogger.Debug("ZapretService", $"ExitCode unavailable for {fileName}", ex); }
             string output = "";
-            try { if (File.Exists(tmpOut)) output = File.ReadAllText(tmpOut, consoleEnc).Trim(); } catch { }
+            try { if (File.Exists(tmpOut)) output = File.ReadAllText(tmpOut, consoleEnc).Trim(); }
+            catch (Exception ex) { AppLogger.Warn("ZapretService", $"Не удалось прочитать вывод {tmpOut}", ex); }
             return new CommandExecutionResult(exitCode, output, "", false, null);
         }
         catch (Exception ex)
@@ -172,7 +189,8 @@ public static class ZapretService
         }
         finally
         {
-            try { File.Delete(tmpOut); } catch { }
+            try { File.Delete(tmpOut); }
+            catch (Exception ex) { AppLogger.Warn("ZapretService", $"Не удалось удалить временный файл вывода {tmpOut}", ex); }
         }
     }
 
@@ -265,7 +283,10 @@ public static class ZapretService
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("ZapretService", "Не удалось прочитать LOCAL_VERSION из service.bat", ex);
+        }
 
         return "2.0.0";
     }
@@ -344,7 +365,8 @@ public static class ZapretService
                 proc.Exited += (s, e) =>
                 {
                     int? code = null;
-                    try { code = proc.ExitCode; } catch { }
+                    try { code = proc.ExitCode; }
+                    catch (Exception ex) { AppLogger.Debug("ZapretService", "ExitCode unavailable in Exited event", ex); }
 
                     bool isCurrent;
                     lock (_processLock)
@@ -378,7 +400,8 @@ public static class ZapretService
                 if (proc.WaitForExit(350))
                 {
                     int? exitCode = null;
-                    try { exitCode = proc.ExitCode; } catch { }
+                    try { exitCode = proc.ExitCode; }
+                    catch (Exception ex) { AppLogger.Debug("ZapretService", "ExitCode unavailable after immediate exit", ex); }
 
                     lock (_processLock)
                     {
@@ -396,7 +419,8 @@ public static class ZapretService
                         Log($"[SERVICE ERROR] winws2.exe завершился сразу после запуска{codeInfo}. Проверьте конфликт со службой zapret/WinDivert, антивирусом или параметрами пресета.");
                         OnStatusChanged?.Invoke(false);
                     }
-                    try { proc.Dispose(); } catch { }
+                    try { proc.Dispose(); }
+                    catch (Exception ex) { AppLogger.Debug("ZapretService", "proc.Dispose failed after immediate exit", ex); }
                     return;
                 }
 
@@ -415,7 +439,8 @@ public static class ZapretService
                         _activeGameFilterMode = null;
                     }
                 }
-                try { proc?.Dispose(); } catch { }
+                try { proc?.Dispose(); }
+                catch (Exception disposeEx) { AppLogger.Debug("ZapretService", "proc.Dispose failed in StartBypass catch", disposeEx); }
                 OnStatusChanged?.Invoke(false);
             }
         }
@@ -430,8 +455,9 @@ public static class ZapretService
             string svcStatus = GetServiceStatus().ToUpperInvariant();
             return svcStatus is "RUNNING" or "START_PENDING" or "STOP_PENDING";
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("ZapretService", "Не удалось проверить статус службы zapret", ex);
             return false;
         }
     }
@@ -452,11 +478,15 @@ public static class ZapretService
                 {
                     foreach (var p in procs)
                     {
-                        try { p.Dispose(); } catch { }
+                        try { p.Dispose(); }
+                        catch (Exception ex) { AppLogger.Debug("ZapretService", $"Dispose failed for process {procName}", ex); }
                     }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("ZapretService", $"Не удалось проверить запущенные процессы {procName}", ex);
+            }
         }
         return false;
     }
@@ -471,7 +501,10 @@ public static class ZapretService
                 if (st is "RUNNING" or "START_PENDING" or "STOP_PENDING")
                     return true;
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("ZapretService", $"Не удалось проверить статус драйвера {driverName}", ex);
+            }
         }
         return false;
     }
@@ -487,7 +520,10 @@ public static class ZapretService
                 if (st is "RUNNING" or "START_PENDING" or "STOP_PENDING")
                     active.Add($"{driverName}: {st}");
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("ZapretService", $"Не удалось получить сводку драйвера {driverName}", ex);
+            }
         }
         return active.Count > 0 ? string.Join(", ", active) : null;
     }
@@ -663,7 +699,8 @@ public static class ZapretService
                     "Stopping winws2.exe process..."));
                 Log("[SERVICE] Завершение процесса winws2.exe...");
                 proc.Kill(entireProcessTree: true);
-                try { proc.WaitForExit(3000); } catch { }
+                try { proc.WaitForExit(3000); }
+                catch (Exception ex) { AppLogger.Debug("ZapretService", "WaitForExit failed while stopping local winws2.exe", ex); }
             }
             return true;
         }
@@ -674,7 +711,8 @@ public static class ZapretService
         }
         finally
         {
-            try { proc.Dispose(); } catch { }
+            try { proc.Dispose(); }
+            catch (Exception ex) { AppLogger.Debug("ZapretService", "proc.Dispose failed in StopLocalProcessInternal", ex); }
         }
     }
 
@@ -700,12 +738,16 @@ public static class ZapretService
                             if (!proc.HasExited)
                             {
                                 proc.Kill(true);
-                                try { proc.WaitForExit(3000); } catch { }
+                                try { proc.WaitForExit(3000); }
+                                catch (Exception ex) { AppLogger.Debug("ZapretService", $"WaitForExit failed for {procName}.exe (PID {pid})", ex); }
                                 killedAny = true;
                                 Log($"[SERVICE] Принудительно завершен процесс {procName}.exe (PID: {pid})");
                             }
                         }
-                        catch { }
+                        catch (Exception ex)
+                        {
+                            AppLogger.Warn("ZapretService", $"Не удалось завершить экземпляр {procName}.exe", ex);
+                        }
                     }
                 }
             }
@@ -743,8 +785,10 @@ public static class ZapretService
             bool exited = process.WaitForExit(timeoutMs);
             if (!exited)
             {
-                try { process.Kill(entireProcessTree: true); } catch { }
-                try { process.WaitForExit(2000); } catch { }
+                try { process.Kill(entireProcessTree: true); }
+                catch (Exception ex) { AppLogger.Warn("ZapretService", $"Не удалось завершить зависший процесс {fileName}", ex); }
+                try { process.WaitForExit(2000); }
+                catch (Exception ex) { AppLogger.Debug("ZapretService", $"WaitForExit failed after timeout kill for {fileName}", ex); }
             }
 
             var output = WaitReadTask(stdoutTask, 2000).Trim();
@@ -1051,8 +1095,9 @@ public static class ZapretService
             if (string.IsNullOrWhiteSpace(val)) return null;
             return val.EndsWith(".bat", StringComparison.OrdinalIgnoreCase) ? val : val + ".bat";
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Debug("ZapretService", "Не удалось прочитать стратегию службы из реестра", ex);
             return null;
         }
     }
@@ -1115,6 +1160,7 @@ public static class ZapretService
             }
         }
         OnLogReceived?.Invoke(formatted);
+        AppLogger.WriteRawLine(formatted);
     }
 
     public static IReadOnlyList<string> GetLogHistory()
@@ -1167,7 +1213,10 @@ public static class ZapretService
             if (TryParseNetshTimestampsEnabled(output, out bool liveEnabled))
                 return liveEnabled;
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("ZapretService", "Ошибка проверки TCP Timestamps через netsh", ex);
+        }
 
         try
         {
@@ -1179,7 +1228,10 @@ public static class ZapretService
                 return (opts & 2) != 0;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("ZapretService", "Ошибка чтения Tcp1323Opts из реестра", ex);
+        }
 
         return false;
     }
@@ -1193,7 +1245,10 @@ public static class ZapretService
             if (TryParseNetshTimestampsEnabled(statusOutput, out bool parsed))
                 liveEnabled = parsed;
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("ZapretService", "Ошибка предварительной проверки TCP Timestamps через netsh", ex);
+        }
 
         // Windows Tcp1323Opts is a bitmask: bit 0 (1) = Window Scaling, bit 1 (2) = Timestamps, 3 = both.
         // Repair existing registry entries where bit 1 was cleared (e.g. legacy value 1 from older builds).
@@ -1532,7 +1587,10 @@ public static class ZapretService
                     }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("ZapretService", "Не удалось загрузить эталонный hosts из Flowseal", ex, mirrorToUi: true);
+            }
 
             if (hashMismatch)
                 return (false, LocalizationService.T("Ошибка проверки SHA-256 эталонного hosts Flowseal", "Flowseal hosts SHA-256 verification failed"), null);
@@ -1701,7 +1759,8 @@ public static class ZapretService
                 }
                 finally
                 {
-                    try { File.Delete(tempFile); } catch { }
+                    try { File.Delete(tempFile); }
+                    catch (Exception ex) { AppLogger.Warn("ZapretService", $"Не удалось удалить временный файл hosts {tempFile}", ex); }
                 }
             }
 
@@ -1767,7 +1826,8 @@ public static class ZapretService
                 }
                 finally
                 {
-                    try { File.Delete(tempFile); } catch { }
+                    try { File.Delete(tempFile); }
+                    catch (Exception ex) { AppLogger.Warn("ZapretService", $"Не удалось удалить временный файл hosts {tempFile}", ex); }
                 }
             }
 
@@ -1795,7 +1855,8 @@ public static class ZapretService
             if (!response.IsSuccessStatusCode)
             {
                 string bodySnippet = "";
-                try { bodySnippet = await response.Content.ReadAsStringAsync(); } catch { }
+                try { bodySnippet = await response.Content.ReadAsStringAsync(); }
+                catch (Exception ex) { AppLogger.Debug("ZapretService", "Не удалось прочитать тело ответа GitHub API при ошибке", ex); }
                 bool isRateLimit = AppUpdateService.IsRateLimitResponse(response, bodySnippet);
                 string errMsg = isRateLimit
                     ? LocalizationService.T(

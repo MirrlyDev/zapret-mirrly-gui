@@ -381,7 +381,10 @@ public static class ServiceStagingManager
             AssertNotReparsePoint(ServiceRoot);
             Directory.Delete(ServiceRoot, recursive: true);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("ServiceStaging", $"Не удалось очистить каталог службы {ServiceRoot}", ex);
+        }
     }
 
     private static void CopyVerifiedListsInternal(string targetListsDir)

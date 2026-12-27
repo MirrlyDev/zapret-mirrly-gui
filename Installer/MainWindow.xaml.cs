@@ -54,7 +54,8 @@ public partial class MainWindow : Window
         {
             var hwnd = new WindowInteropHelper(this).Handle;
             int pref = DWMWCP_ROUND;
-            try { DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int)); } catch { }
+            try { DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref pref, sizeof(int)); }
+            catch (Exception ex) { InstallEngine.WriteDiagnosticLog("UI", "DwmSetWindowAttribute failed", ex); }
         };
 
         string? existingDir = InstallEngine.TryGetExistingInstallDirectory();
@@ -122,9 +123,10 @@ public partial class MainWindow : Window
                 AutoConnectDpiCheck.IsChecked = autoConnect;
             }
         }
-        catch
+        catch (Exception ex)
         {
             // Keep existing checkbox defaults if system query fails.
+            InstallEngine.WriteDiagnosticLog("UI", "Failed to read initial autostart checkbox defaults", ex);
         }
         finally
         {
@@ -153,7 +155,10 @@ public partial class MainWindow : Window
             bmp.Freeze();
             LogoImage.Source = bmp;
         }
-        catch { }
+        catch (Exception ex)
+        {
+            InstallEngine.WriteDiagnosticLog("UI", "Failed to load installer logo resource", ex);
+        }
     }
 
     private void SwitchMode(ScreenMode mode)
@@ -500,7 +505,10 @@ public partial class MainWindow : Window
                 current = parent;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            InstallEngine.WriteDiagnosticLog("UI", "Failed to resolve safe default parent folder", ex);
+        }
         return InstallEngine.GetDefaultInstallDirectory();
     }
 
@@ -628,7 +636,10 @@ public partial class MainWindow : Window
                             UseShellExecute = true
                         });
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        InstallEngine.WriteDiagnosticLog("UI", "Failed to launch installed ZapretMirrlyGUI.exe", ex);
+                    }
                 }
             }
             Close();

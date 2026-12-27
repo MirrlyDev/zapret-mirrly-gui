@@ -130,7 +130,8 @@ public sealed partial class OverlayNotificationWindow : Window
 
         HideStoryboard.Completed += (s, e) =>
         {
-            try { appWindow.Hide(); } catch { }
+            try { appWindow.Hide(); }
+            catch (Exception ex) { AppLogger.Debug("OverlayNotification", "appWindow.Hide failed", ex); }
             _isHiding = false;
         };
     }
@@ -286,7 +287,10 @@ public sealed partial class OverlayNotificationWindow : Window
                 instance.Close();
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Debug("OverlayNotification", "Не удалось закрыть окно уведомления", ex);
+        }
     }
 
     private void DisplayConnecting()

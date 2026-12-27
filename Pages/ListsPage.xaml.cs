@@ -20,7 +20,10 @@ public class StringToGeometryConverter : Microsoft.UI.Xaml.Data.IValueConverter
                 var xaml = $"<Geometry xmlns=\"http://schemas.microsoft.com/winfx/2006/xaml/presentation\">{pathData}</Geometry>";
                 return XamlReader.Load(xaml);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("ListsPage", "Не удалось разобрать SVG-геометрию иконки списка", ex);
+            }
         }
         return null!;
     }

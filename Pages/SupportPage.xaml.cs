@@ -63,7 +63,10 @@ public sealed partial class SupportPage : Page
             {
                 Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Error("SupportPage", $"Не удалось открыть ссылку {url}", ex);
+            }
         }
     }
 
@@ -77,7 +80,10 @@ public sealed partial class SupportPage : Page
             AnimationHelper.FlashCopyConfirmationAsync(CopyDonateIcon, "\uE8C8");
             AccessibilityService.Announce(CopyDonateLinkButton, LocalizationService.T("Ссылка CloudTips скопирована.", "CloudTips link copied."));
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("SupportPage", "Не удалось скопировать ссылку CloudTips", ex);
+        }
     }
 
     private void CopyCryptoAddress_Click(object sender, RoutedEventArgs e)
@@ -96,6 +102,9 @@ public sealed partial class SupportPage : Page
             }
             AccessibilityService.Announce(btn, LocalizationService.T("Адрес кошелька скопирован.", "Wallet address copied."));
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("SupportPage", "Не удалось скопировать адрес кошелька", ex);
+        }
     }
 }

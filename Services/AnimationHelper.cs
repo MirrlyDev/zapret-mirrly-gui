@@ -235,7 +235,10 @@ public static class AnimationHelper
                 icon.Foreground = b;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Debug("AnimationHelper", "Не удалось сбросить цвет иконки копирования", ex);
+        }
     }
 
     public static async void ShowInlineBannerAsync(Border banner, TextBlock label, string message, bool isError = false, int durationMs = 2600)
@@ -281,7 +284,10 @@ public static class AnimationHelper
                 }
             }
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+            // Expected when a newer inline banner supersedes the active timer.
+        }
     }
 
     public static async Task AnimateElementExitAsync(

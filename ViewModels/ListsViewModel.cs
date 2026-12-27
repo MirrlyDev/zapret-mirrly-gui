@@ -618,7 +618,10 @@ public partial class ListsViewModel : ObservableObject
             ApplyLoadedLargeLines(result.lines);
             UpdateInteractionStates();
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+            // Expected when a newer list load supersedes the current request.
+        }
         catch (Exception ex)
         {
             if (cts.IsCancellationRequested || !ReferenceEquals(ActiveItem, item))
@@ -802,7 +805,10 @@ public partial class ListsViewModel : ObservableObject
             CurrentLargePage = 1;
             RenderCurrentLargePage();
         }
-        catch (OperationCanceledException) { }
+        catch (OperationCanceledException)
+        {
+            // Expected when search input debounce cancels the previous query.
+        }
     }
 
     private void UpdateSearchMatchInfo()
@@ -1181,7 +1187,11 @@ public partial class ListsViewModel : ObservableObject
                 Process.Start(new ProcessStartInfo(filePath) { UseShellExecute = true });
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Error("ListsViewModel", $"Не удалось открыть файл {ActiveItem.FileName}", ex);
+            StatusInfo = LocalizationService.T($"Ошибка открытия файла: {ex.Message}", $"Failed to open file: {ex.Message}");
+        }
     }
 
     [RelayCommand]
@@ -1193,6 +1203,10 @@ public partial class ListsViewModel : ObservableObject
             Directory.CreateDirectory(dir);
             Process.Start(new ProcessStartInfo("explorer.exe", $"\"{dir}\"") { UseShellExecute = true });
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Error("ListsViewModel", "Не удалось открыть папку списков lists", ex);
+            StatusInfo = LocalizationService.T($"Ошибка открытия папки lists: {ex.Message}", $"Failed to open lists folder: {ex.Message}");
+        }
     }
 }

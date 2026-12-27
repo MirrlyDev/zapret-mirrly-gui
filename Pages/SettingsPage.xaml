@@ -227,6 +227,22 @@
                             </StackPanel>
                         </Border>
 
+                        <!-- Grouped Card: Network Transparency / ISP Auto-Detection -->
+                        <Border x:Name="NetworkTransparencyCard" Style="{StaticResource GlassCardStyle}" Padding="16">
+                            <StackPanel Spacing="12">
+                                <TextBlock Text="СЕТЕВАЯ ПРОЗРАЧНОСТЬ" Style="{StaticResource SectionEyebrowStyle}" />
+
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" Spacing="2" VerticalAlignment="Center">
+                                        <TextBlock Text="Автоматическое определение провайдера" Style="{StaticResource MirrlyTextMediumStyle}" FontWeight="SemiBold" />
+                                        <TextBlock Text="Отображает название провайдера на вкладке «Диагностика» через прямые HTTPS-запросы (без редиректов) к ipwho.is, ipinfo.io и speed.yandex.ru. Сервисам виден только стандартный HTTPS-запрос с вашим публичным IP. При отключении запросы не выполняются."
+                                                   Style="{StaticResource MirrlyTextSmallStyle}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ToggleSwitch Grid.Column="1" x:Name="AutoDetectIspToggle" OnContent="" OffContent="" MinWidth="0" VerticalAlignment="Center" AutomationProperties.Name="Автоматическое определение провайдера" />
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
                         <!-- Grouped Card: Global HotKeys -->
                         <Border x:Name="HotKeysCard" Style="{StaticResource GlassCardStyle}" Padding="16">
                             <StackPanel Spacing="12">

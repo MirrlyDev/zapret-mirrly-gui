@@ -125,8 +125,9 @@ public static class SystemDiagnosticsService
             var serviceRoot = ServiceStagingManager.ServiceRoot.TrimEnd('\\', '/');
             return imagePath.Contains(serviceRoot, StringComparison.OrdinalIgnoreCase);
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Debug("SystemDiagnostics", "Не удалось проверить принадлежность службы zapret", ex);
             return false;
         }
     }
@@ -141,8 +142,9 @@ public static class SystemDiagnosticsService
             svc.Refresh();
             return svc.Status is ServiceControllerStatus.Running or ServiceControllerStatus.StartPending or ServiceControllerStatus.StopPending;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Debug("SystemDiagnostics", $"Не удалось обновить статус службы {svc.ServiceName}", ex);
             return false;
         }
     }
@@ -153,8 +155,9 @@ public static class SystemDiagnosticsService
         {
             return proc.MainModule?.FileName;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Debug("SystemDiagnostics", "Не удалось прочитать MainModule.FileName процесса", ex);
             return null;
         }
     }
@@ -168,7 +171,8 @@ public static class SystemDiagnosticsService
             var coveredProcessNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             ServiceController[] allServices = Array.Empty<ServiceController>();
-            try { allServices = ServiceController.GetServices(); } catch { }
+            try { allServices = ServiceController.GetServices(); }
+            catch (Exception ex) { AppLogger.Warn("SystemDiagnostics", "Не удалось перечислить службы Windows при поиске конфликтов", ex); }
 
             bool localWinwsRunning = ZapretService.IsRunning;
             int? localWinwsPid = ZapretService.ActiveProcessId;
@@ -326,7 +330,10 @@ public static class SystemDiagnosticsService
                         });
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    AppLogger.Debug("SystemDiagnostics", "Ошибка проверки конфликтующей службы", ex);
+                }
             }
 
             // 6. Conflicting running processes (excluding our own winws2.exe and processes already represented by a service row)
@@ -358,11 +365,17 @@ public static class SystemDiagnosticsService
 
                                 matching.Add((pid, exePath));
                             }
-                            catch { }
+                            catch (Exception ex)
+                            {
+                                AppLogger.Debug("SystemDiagnostics", $"Ошибка инспекции процесса {procName}", ex);
+                            }
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    AppLogger.Warn("SystemDiagnostics", $"Не удалось перечислить процессы {procName}", ex);
+                }
 
                 if (matching.Count == 0) continue;
 
@@ -389,7 +402,8 @@ public static class SystemDiagnosticsService
 
             foreach (var svc in allServices)
             {
-                try { svc.Dispose(); } catch { }
+                try { svc.Dispose(); }
+                catch (Exception ex) { AppLogger.Debug("SystemDiagnostics", "svc.Dispose failed", ex); }
             }
 
             return conflicts
@@ -514,10 +528,14 @@ public static class SystemDiagnosticsService
                         if (!proc.HasExited)
                         {
                             proc.Kill(entireProcessTree: true);
-                            try { proc.WaitForExit(3000); } catch { }
+                            try { proc.WaitForExit(3000); }
+                            catch (Exception ex) { AppLogger.Debug("SystemDiagnostics", $"WaitForExit failed for {item.TargetName}", ex); }
                         }
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        AppLogger.Warn("SystemDiagnostics", $"Не удалось завершить конфликтующий процесс {item.TargetName}", ex);
+                    }
                 }
 
                 bool stillAlive = false;
@@ -535,11 +553,17 @@ public static class SystemDiagnosticsService
                                     break;
                                 }
                             }
-                            catch { }
+                            catch (Exception ex)
+                            {
+                                AppLogger.Debug("SystemDiagnostics", $"Не удалось проверить активность процесса {item.TargetName}", ex);
+                            }
                         }
                     }
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    AppLogger.Warn("SystemDiagnostics", $"Не удалось перепроверить процессы {item.TargetName}", ex);
+                }
 
                 if (stillAlive)
                 {
@@ -577,7 +601,8 @@ public static class SystemDiagnosticsService
             var root = ZapretService.FindZapretRoot();
 
             ServiceController[] allServices = Array.Empty<ServiceController>();
-            try { allServices = ServiceController.GetServices(); } catch { }
+            try { allServices = ServiceController.GetServices(); }
+            catch (Exception ex) { AppLogger.Warn("SystemDiagnostics", "Не удалось перечислить службы Windows при системной проверке", ex); }
 
             // 1. Zapret root & winws2.exe / lua
             var winws2Path = Path.Combine(root, "bin", "winws2.exe");
@@ -655,7 +680,10 @@ public static class SystemDiagnosticsService
                     proxyServer = key.GetValue("ProxyServer")?.ToString() ?? "";
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("SystemDiagnostics", "Не удалось прочитать настройки системного прокси Windows", ex);
+            }
             checks.Add(new SystemCheckItem(
                 "system_proxy",
                 LocalizationService.T("Системный прокси-сервер Windows", "Windows system proxy"),
@@ -1056,7 +1084,10 @@ public static class SystemDiagnosticsService
                         proc.Kill(true);
                         logs.Add($"[INFO] Процесс {item.Name} завершен.");
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        AppLogger.Warn("SystemDiagnostics", $"Не удалось завершить процесс Discord ({item.Name})", ex);
+                    }
                 }
 
                 foreach (var sub in new[] { "Cache", "Code Cache", "GPUCache" })
@@ -1096,7 +1127,10 @@ public static class SystemDiagnosticsService
                     matches.Add(svc.ServiceName);
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Debug("SystemDiagnostics", $"Не удалось проверить совпадение службы {svc.ServiceName}", ex);
+            }
         }
         return matches.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }

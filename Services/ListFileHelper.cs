@@ -72,11 +72,11 @@ public static class ListFileHelper
 
             AtomicReplaceFile(tmpPath, filePath);
         }
-        catch
-        {
-            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
-            throw;
-        }
+            catch (Exception ex)
+            {
+                CleanupTempFile(tmpPath);
+                throw new IOException($"Ошибка записи файла {filePath}: {ex.Message}", ex);
+            }
     }
 
     private static void AtomicReplaceFile(string tmpPath, string targetPath)
@@ -88,13 +88,15 @@ public static class ListFileHelper
                 File.Replace(tmpPath, targetPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
                 return;
             }
-            catch (FileNotFoundException)
+            catch (FileNotFoundException ex)
             {
                 // Target file disappeared concurrently; fall back to atomic rename into place.
+                AppLogger.Debug("ListFileHelper", $"AtomicReplaceFile target vanished: {targetPath}", ex);
             }
             catch (IOException ex) when (ex.HResult == unchecked((int)0x80070001) || ex.HResult == unchecked((int)0x80070032))
             {
                 // Filesystem does not support File.Replace (ERROR_INVALID_FUNCTION / ERROR_NOT_SUPPORTED).
+                AppLogger.Debug("ListFileHelper", $"AtomicReplaceFile fallback to Move for {targetPath}", ex);
             }
         }
 
@@ -206,15 +208,29 @@ public static class ListFileHelper
                 AtomicReplaceFile(tmpPath, filePath);
                 return true;
             }
-            catch
-            {
-                try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
-                throw;
-            }
+                catch
+                {
+                    CleanupTempFile(tmpPath);
+                    throw;
+                }
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Warn("ListFileHelper", $"Не удалось нормализовать файл {filePath}", ex);
             return false;
+        }
+    }
+
+    private static void CleanupTempFile(string tmpPath)
+    {
+        try
+        {
+            if (File.Exists(tmpPath))
+                File.Delete(tmpPath);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("ListFileHelper", $"Не удалось удалить временный файл {tmpPath}", ex);
         }
     }
 
@@ -321,6 +337,9 @@ public static class ListFileHelper
                 RepairFileIfCorrupted(file);
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("ListFileHelper", $"Ошибка нормализации файлов списков в {listsDir}", ex);
+        }
     }
 }

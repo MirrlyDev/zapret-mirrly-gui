@@ -15,6 +15,8 @@ public partial class App : Application
     public App()
     {
         InitializeComponent();
+        WindowsAutostartManager.DiagnosticLog = msg => AppLogger.Warn("Autostart", msg);
+        UnigramLoopbackCore.DiagnosticLog = msg => AppLogger.Warn("UnigramLoopback", msg);
         LocalizationService.Initialize(SettingsManager.Instance.AppLanguage);
 
         // Disable UI system navigation/click sound effects globally (visual feedback only)
@@ -22,7 +24,10 @@ public partial class App : Application
         {
             ElementSoundPlayer.State = ElementSoundPlayerState.Off;
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Debug("App", "Не удалось отключить системные звуки ElementSoundPlayer", ex);
+        }
 
         // 1. Setup Global Crash Handler for Unhandled Exceptions
         UnhandledException += (s, e) =>
@@ -83,9 +88,9 @@ public partial class App : Application
             File.AppendAllText(mainCrashLog, details);
             System.Diagnostics.Debug.WriteLine($"[CRASH ERROR] {source}: {ex?.Message}");
         }
-        catch
+        catch (Exception logEx)
         {
-            // Fallback
+            System.Diagnostics.Debug.WriteLine($"[CRASH ERROR] LogCrash write failed: {logEx.GetType().Name}: {logEx.Message}");
         }
     }
 

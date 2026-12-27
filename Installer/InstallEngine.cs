@@ -27,6 +27,18 @@ internal static class InstallEngine
     private const string PayloadResourceName = "ZapretMirrlyGUI.Setup.payload.zip";
 
     private static readonly object LogLock = new();
+
+    static InstallEngine()
+    {
+        WindowsAutostartManager.DiagnosticLog = msg => WriteDiagnosticLog("Autostart", msg);
+        UnigramLoopbackCore.DiagnosticLog = msg => WriteDiagnosticLog("UnigramLoopback", msg);
+    }
+
+    internal static void WriteDiagnosticLog(string category, string message, Exception? ex = null)
+    {
+        string suffix = ex != null ? $" ({ex.GetType().Name}: {ex.Message})" : "";
+        WriteSetupLog(InstallEnvironment.Default.LogFilePath, $"[{category}] {message}{suffix}");
+    }
     private static readonly string[] OwnedStartMenuShortcutNames =
     {
         $"{AppDisplayName}.lnk",
@@ -158,7 +170,10 @@ internal static class InstallEngine
                     return trimmed;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            WriteDiagnosticLog("INSTALL", "Failed to read existing InstallLocation from registry", ex);
+        }
 
         string exeDir = AppContext.BaseDirectory.TrimEnd('\\', '/');
         if (SystemChecks.ValidateInstallPath(exeDir, ru: false).IsValid &&
@@ -234,8 +249,9 @@ internal static class InstallEngine
 
             return foundAny;
         }
-        catch
+        catch (Exception ex)
         {
+            WriteDiagnosticLog("INSTALL", "Failed to read existing autostart settings from settings.json", ex);
             return false;
         }
     }
@@ -254,9 +270,10 @@ internal static class InstallEngine
                 File.AppendAllText(logPath, line, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
             }
         }
-        catch
+        catch (Exception ex)
         {
             // Logging must never crash install/uninstall or rollback.
+            Trace.WriteLine($"[InstallEngine] WriteSetupLog failed ({logPath}): {ex.GetType().Name}: {ex.Message}");
         }
     }
 
@@ -1016,8 +1033,9 @@ internal static class InstallEngine
                 }
             }
         }
-        catch
+        catch (Exception ex)
         {
+            WriteDiagnosticLog("ROLLBACK", $"Failed to compare files '{pathA}' and '{pathB}'", ex);
             return false;
         }
     }
@@ -1215,7 +1233,10 @@ internal static class InstallEngine
                     if ((attrs & FileAttributes.ReadOnly) != 0)
                         File.SetAttributes(file, attrs & ~FileAttributes.ReadOnly);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    WriteSetupLog(logPath, $"[CLEANUP] Could not clear ReadOnly attribute on '{file}': {ex.GetType().Name}: {ex.Message}");
+                }
             }
             Directory.Delete(txRoot, recursive: true);
         }
@@ -1329,14 +1350,17 @@ internal static class InstallEngine
             bool exited = p.WaitForExit(5000);
             if (!exited)
             {
-                try { p.Kill(); } catch { }
+                try { p.Kill(); }
+                catch (Exception ex) { WriteDiagnosticLog("SC", $"Failed to kill timed-out sc.exe ({args})", ex); }
                 return (-2, "", "sc.exe timed out");
             }
 
             string stdOut = "";
             string stdErr = "";
-            try { if (stdoutTask.Wait(1500)) stdOut = stdoutTask.Result; } catch { }
-            try { if (stderrTask.Wait(1500)) stdErr = stderrTask.Result; } catch { }
+            try { if (stdoutTask.Wait(1500)) stdOut = stdoutTask.Result; }
+            catch (Exception ex) { WriteDiagnosticLog("SC", $"Failed to drain sc.exe stdout ({args})", ex); }
+            try { if (stderrTask.Wait(1500)) stdErr = stderrTask.Result; }
+            catch (Exception ex) { WriteDiagnosticLog("SC", $"Failed to drain sc.exe stderr ({args})", ex); }
             return (p.ExitCode, stdOut.Trim(), stdErr.Trim());
         }
         catch (Exception ex)
@@ -1473,7 +1497,10 @@ internal static class InstallEngine
                     snapshot.Values[name] = (val, key.GetValueKind(name));
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            WriteDiagnosticLog("INSTALL", "Failed to snapshot uninstall registry key", ex);
+        }
         return snapshot;
     }
 
@@ -1828,7 +1855,10 @@ internal static class InstallEngine
                     entries.Add(clean);
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            WriteDiagnosticLog("MANIFEST", $"Failed to read install manifest '{manifestPath}'", ex);
+        }
 
         return entries;
     }
@@ -2009,9 +2039,10 @@ internal static class InstallEngine
                         if (hasForeignInside)
                             preservedForeignCount++;
                     }
-                    catch
+                    catch (Exception ex)
                     {
                         // Leave count unchanged if unreadable.
+                        WriteSetupLog(logPath, $"[UNINSTALL] Could not inspect remaining entries in '{entry}': {ex.GetType().Name}: {ex.Message}");
                     }
                     continue;
                 }

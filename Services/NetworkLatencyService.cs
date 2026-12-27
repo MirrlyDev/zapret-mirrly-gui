@@ -139,8 +139,9 @@ public static class NetworkLatencyService
                     lost++;
                 }
             }
-            catch
+            catch (Exception ex)
             {
+                AppLogger.Debug("NetworkLatency", $"ICMP ping failed for {host}", ex);
                 lost++;
             }
         }
@@ -222,7 +223,10 @@ public static class NetworkLatencyService
                     return result;
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Warn("NetworkLatency", $"Ошибка измерения задержки прокси (port {effectivePort})", ex);
+            }
 
             result.LatencyMs = -1;
             result.IsBlocked = true;
@@ -248,7 +252,10 @@ public static class NetworkLatencyService
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Debug("NetworkLatency", "Не удалось разобрать JSON пробы транспорта (alive/rtt_ms)", ex);
+        }
         return false;
     }
 
@@ -273,7 +280,10 @@ public static class NetworkLatencyService
                 return true;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Debug("NetworkLatency", "Не удалось разобрать JSON пинга (rtt_ms/latency_ms)", ex);
+        }
         return false;
     }
 }

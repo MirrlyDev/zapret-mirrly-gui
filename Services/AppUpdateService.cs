@@ -102,7 +102,8 @@ public static class AppUpdateService
             if (!response.IsSuccessStatusCode)
             {
                 string bodySnippet = "";
-                try { bodySnippet = await response.Content.ReadAsStringAsync(); } catch { }
+                try { bodySnippet = await response.Content.ReadAsStringAsync(); }
+                catch (Exception ex) { AppLogger.Debug("AppUpdateService", "Не удалось прочитать тело ответа GitHub API при ошибке", ex); }
 
                 bool isRateLimit = IsRateLimitResponse(response, bodySnippet);
                 string errMsg = isRateLimit

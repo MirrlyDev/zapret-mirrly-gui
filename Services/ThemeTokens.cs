@@ -27,7 +27,10 @@ public static class ThemeTokens
                 return rootBrush;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Debug("ThemeTokens", $"Не удалось получить ресурс кисти '{key}'", ex);
+        }
 
         return fallback ?? new SolidColorBrush(Microsoft.UI.Colors.Gray);
     }

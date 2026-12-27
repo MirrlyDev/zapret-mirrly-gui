@@ -3,6 +3,7 @@ using System.Linq;
 using System.Net.Http;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Threading.Tasks;
 
 namespace ZapretMirrlyGUI.Services;
@@ -10,13 +11,31 @@ namespace ZapretMirrlyGUI.Services;
 public static class IspService
 {
     private static readonly HttpClient _httpClient = CreateSecureHttpClient();
+    private static int _isFetchingFlag;
     public static string CachedIspName { get; private set; } = "";
+
+    public static event Action? IspStateChanged;
 
     public static bool IsUnknownIsp(string? val) =>
         string.IsNullOrWhiteSpace(val) ||
         string.Equals(val, "Не определен", StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(val, "Unknown", StringComparison.OrdinalIgnoreCase);
-    private static bool _isFetching = false;
+        string.Equals(val, "Unknown", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(val, "отключено", StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(val, "disabled", StringComparison.OrdinalIgnoreCase);
+
+    public static string GetDisabledLabel() => LocalizationService.T("отключено", "disabled");
+    public static string GetUnknownLabel() => LocalizationService.T("Не определен", "Unknown");
+
+    public static void ClearCache()
+    {
+        CachedIspName = "";
+        IspStateChanged?.Invoke();
+    }
+
+    public static void NotifyStateChanged()
+    {
+        IspStateChanged?.Invoke();
+    }
 
     private static HttpClient CreateSecureHttpClient()
     {
@@ -35,35 +54,64 @@ public static class IspService
 
     public static async Task<string> GetIspNameAsync()
     {
+        if (!SettingsManager.Instance.AutoDetectIsp)
+        {
+            CachedIspName = "";
+            AppLogger.Info("ISP", "Автоопределение провайдера отключено в настройках; запросы к ipwho.is, ipinfo.io и speed.yandex.ru не выполнялись.");
+            return GetDisabledLabel();
+        }
+
         if (!IsUnknownIsp(CachedIspName))
             return CachedIspName;
 
-        if (_isFetching)
-            return IsUnknownIsp(CachedIspName) ? LocalizationService.T("Не определен", "Unknown") : CachedIspName;
-
-        _isFetching = true;
+        if (Interlocked.CompareExchange(ref _isFetchingFlag, 1, 0) != 0)
+            return IsUnknownIsp(CachedIspName) ? GetUnknownLabel() : CachedIspName;
 
         try
         {
+            if (!SettingsManager.Instance.AutoDetectIsp)
+            {
+                CachedIspName = "";
+                return GetDisabledLabel();
+            }
+
             string? resolved = await TryIpWhoIsAsync()
                 ?? await TryIpInfoAsync()
                 ?? await TryYandexAsync();
 
+            if (!SettingsManager.Instance.AutoDetectIsp)
+            {
+                CachedIspName = "";
+                return GetDisabledLabel();
+            }
+
             if (!string.IsNullOrWhiteSpace(resolved))
             {
                 CachedIspName = CleanIspName(resolved);
+                AppLogger.Info("ISP", $"Провайдер определён: {CachedIspName}");
+                IspStateChanged?.Invoke();
+            }
+            else
+            {
+                AppLogger.Warn("ISP", "Не удалось определить провайдера через ipwho.is, ipinfo.io и speed.yandex.ru.");
             }
         }
         finally
         {
-            _isFetching = false;
+            Interlocked.Exchange(ref _isFetchingFlag, 0);
         }
 
-        return IsUnknownIsp(CachedIspName) ? LocalizationService.T("Не определен", "Unknown") : CachedIspName;
+        if (!SettingsManager.Instance.AutoDetectIsp)
+            return GetDisabledLabel();
+
+        return IsUnknownIsp(CachedIspName) ? GetUnknownLabel() : CachedIspName;
     }
 
     private static async Task<string?> TryIpWhoIsAsync()
     {
+        if (!SettingsManager.Instance.AutoDetectIsp)
+            return null;
+
         try
         {
             var response = await _httpClient.GetStringAsync("https://ipwho.is/?fields=success,connection");
@@ -81,13 +129,19 @@ public static class IspService
                     return candidate;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("ISP", "Запрос к ipwho.is не удался", ex);
+        }
 
         return null;
     }
 
     private static async Task<string?> TryIpInfoAsync()
     {
+        if (!SettingsManager.Instance.AutoDetectIsp)
+            return null;
+
         try
         {
             var response = await _httpClient.GetStringAsync("https://ipinfo.io/json");
@@ -100,13 +154,19 @@ public static class IspService
                     return stripped;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("ISP", "Запрос к ipinfo.io не удался", ex);
+        }
 
         return null;
     }
 
     private static async Task<string?> TryYandexAsync()
     {
+        if (!SettingsManager.Instance.AutoDetectIsp)
+            return null;
+
         try
         {
             var yndxRes = await _httpClient.GetStringAsync("https://speed.yandex.ru/api/v2/as_info");
@@ -118,14 +178,17 @@ public static class IspService
                     return name;
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Warn("ISP", "Запрос к speed.yandex.ru не удался", ex);
+        }
 
         return null;
     }
 
     private static string CleanIspName(string raw)
     {
-        if (string.IsNullOrWhiteSpace(raw)) return LocalizationService.T("Не определен", "Unknown");
+        if (string.IsNullOrWhiteSpace(raw)) return GetUnknownLabel();
 
         var printable = new string(raw.Where(c => !char.IsControl(c)).ToArray());
 
