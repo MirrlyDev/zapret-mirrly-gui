@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Runtime.InteropServices;
 
 namespace ZapretMirrlyGUI.Services;
@@ -30,6 +31,17 @@ public static class Win32ServiceManager
     private const uint SERVICE_RUNNING = 0x00000004;
 
     private const uint SERVICE_CONFIG_DESCRIPTION = 1;
+    private const int ERROR_SERVICE_ALREADY_RUNNING = 1056;
+    private const int ERROR_SERVICE_DOES_NOT_EXIST = 1060;
+
+    public sealed record ServiceOperationResult(bool Success, int Win32ErrorCode, string? ErrorMessage);
+
+    public sealed record ServiceStatusSnapshot(
+        bool Installed,
+        uint CurrentState,
+        string StatusName,
+        uint Win32ExitCode,
+        uint ServiceSpecificExitCode);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct SERVICE_STATUS
@@ -131,31 +143,60 @@ public static class Win32ServiceManager
         }
     }
 
-    public static string GetServiceStatusName(string serviceName)
+    private static string FormatWin32Error(int errorCode)
+    {
+        try
+        {
+            return $"{new Win32Exception(errorCode).Message} (Win32 {errorCode})";
+        }
+        catch
+        {
+            return $"Win32 error {errorCode}";
+        }
+    }
+
+    public static ServiceStatusSnapshot QueryServiceStatusDetailed(string serviceName)
     {
         IntPtr scm = OpenSCManager(null, null, SC_MANAGER_CONNECT);
-        if (scm == IntPtr.Zero) return "Не установлена";
+        if (scm == IntPtr.Zero)
+        {
+            int err = Marshal.GetLastWin32Error();
+            return new ServiceStatusSnapshot(false, 0, "UNKNOWN", (uint)err, 0);
+        }
 
         try
         {
             IntPtr svc = OpenService(scm, serviceName, SERVICE_QUERY_STATUS);
-            if (svc == IntPtr.Zero) return "Не установлена";
+            if (svc == IntPtr.Zero)
+            {
+                int err = Marshal.GetLastWin32Error();
+                string name = err == ERROR_SERVICE_DOES_NOT_EXIST ? "NOT_INSTALLED" : "UNKNOWN";
+                return new ServiceStatusSnapshot(false, 0, name, (uint)err, 0);
+            }
 
             try
             {
                 SERVICE_STATUS status = new();
                 if (QueryServiceStatus(svc, ref status))
                 {
-                    return status.dwCurrentState switch
+                    string statusName = status.dwCurrentState switch
                     {
                         SERVICE_RUNNING => "RUNNING",
                         SERVICE_START_PENDING => "START_PENDING",
                         SERVICE_STOP_PENDING => "STOP_PENDING",
-                        SERVICE_STOPPED => "Отключен",
-                        _ => "Не установлена"
+                        SERVICE_STOPPED => "STOPPED",
+                        _ => $"STATE_{status.dwCurrentState}"
                     };
+                    return new ServiceStatusSnapshot(
+                        Installed: true,
+                        CurrentState: status.dwCurrentState,
+                        StatusName: statusName,
+                        Win32ExitCode: status.dwWin32ExitCode,
+                        ServiceSpecificExitCode: status.dwServiceSpecificExitCode);
                 }
-                return "Не установлена";
+
+                int queryErr = Marshal.GetLastWin32Error();
+                return new ServiceStatusSnapshot(true, 0, "UNKNOWN", (uint)queryErr, 0);
             }
             finally
             {
@@ -168,10 +209,30 @@ public static class Win32ServiceManager
         }
     }
 
-    public static bool CreateWinwsService(string serviceName, string displayName, string binaryPathWithArgs, string description)
+    public static string GetServiceStatusName(string serviceName)
+    {
+        var snap = QueryServiceStatusDetailed(serviceName);
+        if (!snap.Installed)
+            return "Не установлена";
+
+        return snap.CurrentState switch
+        {
+            SERVICE_RUNNING => "RUNNING",
+            SERVICE_START_PENDING => "START_PENDING",
+            SERVICE_STOP_PENDING => "STOP_PENDING",
+            SERVICE_STOPPED => "Отключен",
+            _ => "Не установлена"
+        };
+    }
+
+    public static ServiceOperationResult CreateWinwsServiceDetailed(string serviceName, string displayName, string binaryPathWithArgs, string description)
     {
         IntPtr scm = OpenSCManager(null, null, SC_MANAGER_ALL_ACCESS);
-        if (scm == IntPtr.Zero) return false;
+        if (scm == IntPtr.Zero)
+        {
+            int err = Marshal.GetLastWin32Error();
+            return new ServiceOperationResult(false, err, $"OpenSCManager: {FormatWin32Error(err)}");
+        }
 
         try
         {
@@ -190,7 +251,11 @@ public static class Win32ServiceManager
                 null,
                 null);
 
-            if (svc == IntPtr.Zero) return false;
+            if (svc == IntPtr.Zero)
+            {
+                int err = Marshal.GetLastWin32Error();
+                return new ServiceOperationResult(false, err, $"CreateService: {FormatWin32Error(err)}");
+            }
 
             try
             {
@@ -199,7 +264,50 @@ public static class Win32ServiceManager
                     SERVICE_DESCRIPTION sd = new() { lpDescription = description };
                     ChangeServiceConfig2(svc, SERVICE_CONFIG_DESCRIPTION, ref sd);
                 }
-                return true;
+                return new ServiceOperationResult(true, 0, null);
+            }
+            finally
+            {
+                CloseServiceHandle(svc);
+            }
+        }
+        finally
+        {
+            CloseServiceHandle(scm);
+        }
+    }
+
+    public static bool CreateWinwsService(string serviceName, string displayName, string binaryPathWithArgs, string description)
+        => CreateWinwsServiceDetailed(serviceName, displayName, binaryPathWithArgs, description).Success;
+
+    public static ServiceOperationResult StartWin32ServiceDetailed(string serviceName)
+    {
+        IntPtr scm = OpenSCManager(null, null, SC_MANAGER_CONNECT);
+        if (scm == IntPtr.Zero)
+        {
+            int err = Marshal.GetLastWin32Error();
+            return new ServiceOperationResult(false, err, $"OpenSCManager: {FormatWin32Error(err)}");
+        }
+
+        try
+        {
+            IntPtr svc = OpenService(scm, serviceName, SERVICE_START | SERVICE_QUERY_STATUS);
+            if (svc == IntPtr.Zero)
+            {
+                int err = Marshal.GetLastWin32Error();
+                return new ServiceOperationResult(false, err, $"OpenService: {FormatWin32Error(err)}");
+            }
+
+            try
+            {
+                if (StartService(svc, 0, IntPtr.Zero))
+                    return new ServiceOperationResult(true, 0, null);
+
+                int err = Marshal.GetLastWin32Error();
+                if (err == ERROR_SERVICE_ALREADY_RUNNING)
+                    return new ServiceOperationResult(true, err, null);
+
+                return new ServiceOperationResult(false, err, $"StartService: {FormatWin32Error(err)}");
             }
             finally
             {
@@ -213,29 +321,7 @@ public static class Win32ServiceManager
     }
 
     public static bool StartWin32Service(string serviceName)
-    {
-        IntPtr scm = OpenSCManager(null, null, SC_MANAGER_CONNECT);
-        if (scm == IntPtr.Zero) return false;
-
-        try
-        {
-            IntPtr svc = OpenService(scm, serviceName, SERVICE_START | SERVICE_QUERY_STATUS);
-            if (svc == IntPtr.Zero) return false;
-
-            try
-            {
-                return StartService(svc, 0, IntPtr.Zero);
-            }
-            finally
-            {
-                CloseServiceHandle(svc);
-            }
-        }
-        finally
-        {
-            CloseServiceHandle(scm);
-        }
-    }
+        => StartWin32ServiceDetailed(serviceName).Success;
 
     public static bool StopWin32Service(string serviceName)
     {

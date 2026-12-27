@@ -675,8 +675,8 @@ public sealed partial class SettingsPage : Page
         {
             Title = LocalizationService.T("Переустановка zapret v2.0.0", "Reinstall zapret v2.0.0"),
             Content = LocalizationService.T(
-                "Обход будет временно остановлен, бинарники и драйверы WinDivert распакуются заново. Пользовательские списки сохранятся.\n\nПродолжить?",
-                "DPI bypass will be stopped temporarily and binaries/WinDivert drivers will be re-extracted. Custom lists will be preserved.\n\nContinue?"),
+                "Обход будет временно остановлен, бинарники и драйверы WinDivert распакуются заново. Перед удалением создаётся дисковый бэкап пользовательских списков (включая подпапки) и ваших .bat файлов.\n\nПродолжить?",
+                "DPI bypass will be stopped temporarily and binaries/WinDivert drivers will be re-extracted. A disk backup of custom lists (including subfolders) and your .bat files will be created first.\n\nContinue?"),
             PrimaryButtonText = LocalizationService.T("Переустановить", "Reinstall"),
             CloseButtonText = LocalizationService.T("Отмена", "Cancel"),
             DefaultButton = ContentDialogButton.Primary,
@@ -690,12 +690,39 @@ public sealed partial class SettingsPage : Page
 
         try
         {
-            await Task.Run(() => AssetsExtractor.CleanAndReinstall());
-            AnimationHelper.ShowInlineBannerAsync(
-                SettingsInlineBanner,
-                SettingsInlineLabel,
-                LocalizationService.T("Ядро zapret v2.0.0 переустановлено", "zapret v2.0.0 core reinstalled"),
-                isError: false);
+            var result = await Task.Run(() => AssetsExtractor.CleanAndReinstall());
+            if (!result.IsPartialRestore)
+            {
+                AnimationHelper.ShowInlineBannerAsync(
+                    SettingsInlineBanner,
+                    SettingsInlineLabel,
+                    LocalizationService.T(
+                        $"Ядро zapret v2.0.0 переустановлено (списков: {result.RestoredListFiles}, .bat: {result.RestoredCustomBats})",
+                        $"zapret v2.0.0 core reinstalled (lists: {result.RestoredListFiles}, .bat: {result.RestoredCustomBats})"),
+                    isError: false);
+            }
+            else
+            {
+                var errPreview = string.Join("\n", result.RestoreErrors.Take(10));
+                AnimationHelper.ShowInlineBannerAsync(
+                    SettingsInlineBanner,
+                    SettingsInlineLabel,
+                    LocalizationService.T(
+                        $"Переустановка выполнена с неполным восстановлением ({result.RestoreErrors.Count} ош.)",
+                        $"Reinstall completed with partial restore ({result.RestoreErrors.Count} errors)"),
+                    isError: true);
+
+                var warnDialog = new ContentDialog
+                {
+                    Title = LocalizationService.T("Неполное восстановление данных", "Incomplete data restore"),
+                    Content = LocalizationService.T(
+                        $"Не все файлы удалось восстановить автоматически ({result.RestoreErrors.Count} ош.):\n{errPreview}\n\nПолная резервная копия сохранена в:\n{result.BackupDirectory}",
+                        $"Not all files could be restored automatically ({result.RestoreErrors.Count} errors):\n{errPreview}\n\nFull backup is preserved at:\n{result.BackupDirectory}"),
+                    CloseButtonText = LocalizationService.T("Закрыть", "Close"),
+                    XamlRoot = this.XamlRoot
+                };
+                await warnDialog.ShowAsync();
+            }
         }
         catch (Exception ex)
         {
@@ -1065,8 +1092,8 @@ public sealed partial class SettingsPage : Page
         if (success)
         {
             HostsUpdateStatusText.Text = removed > 0
-                ? LocalizationService.T($"Удалено записей: {removed}, кэш DNS сброшен", $"Entries removed: {removed}, DNS cache flushed")
-                : LocalizationService.T("Конфликтующих записей не найдено", "No conflicting entries found");
+                ? LocalizationService.T($"Удалено записей Zapret: {removed}, кэш DNS сброшен", $"Zapret entries removed: {removed}, DNS cache flushed")
+                : LocalizationService.T("Управляемых записей Zapret не найдено", "No managed Zapret entries found");
             SetBadgeUpToDate(HostsVersionBadge, HostsVersionBadgeText);
         }
         else
@@ -1211,19 +1238,46 @@ public sealed partial class SettingsPage : Page
         }
     }
 
-    private void SettingsToggleServiceButton_Click(object sender, RoutedEventArgs e)
+    private async void SettingsToggleServiceButton_Click(object sender, RoutedEventArgs e)
     {
-        string currentPreset = string.IsNullOrEmpty(SettingsManager.Instance.LastSelectedPreset)
-            ? "general.bat"
-            : SettingsManager.Instance.LastSelectedPreset;
+        if (SettingsToggleServiceButton != null)
+            SettingsToggleServiceButton.IsEnabled = false;
 
-        string gameFilter = PresetManager.GetGameFilterConfig().Mode;
-        string resultMsg = ZapretService.InstallService(currentPreset, gameFilter);
-        UpdateServiceStatusInSettings();
-        if (!ZapretService.IsServiceInstalled() && SettingsServiceStatusText != null)
+        try
         {
-            SettingsServiceStatusText.Text = resultMsg;
-            SettingsServiceStatusText.Foreground = ThemeTokens.GetBrush("StatusDangerBrush");
+            string currentPreset = string.IsNullOrEmpty(SettingsManager.Instance.LastSelectedPreset)
+                ? "general.bat"
+                : SettingsManager.Instance.LastSelectedPreset;
+
+            string gameFilter = PresetManager.GetGameFilterConfig().Mode;
+            var result = await Task.Run(() => ZapretService.InstallServiceDetailed(currentPreset, gameFilter));
+            UpdateServiceStatusInSettings();
+            if (!result.Success)
+            {
+                if (SettingsServiceStatusText != null)
+                {
+                    SettingsServiceStatusText.Text = result.Message;
+                    SettingsServiceStatusText.Foreground = ThemeTokens.GetBrush("StatusDangerBrush");
+                }
+                AnimationHelper.ShowInlineBannerAsync(
+                    SettingsInlineBanner,
+                    SettingsInlineLabel,
+                    result.Message,
+                    isError: true);
+            }
+            else
+            {
+                AnimationHelper.ShowInlineBannerAsync(
+                    SettingsInlineBanner,
+                    SettingsInlineLabel,
+                    result.Message,
+                    isError: false);
+            }
+        }
+        finally
+        {
+            if (SettingsToggleServiceButton != null)
+                SettingsToggleServiceButton.IsEnabled = true;
         }
     }
 

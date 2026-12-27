@@ -789,23 +789,33 @@ public sealed partial class DiagnosticsPage : Page
             StatusStripTextBlock.Text = LocalizationService.T($"Запущен пресет «{_bestPresetFound}»", $"Started preset \"{_bestPresetFound}\"");
     }
 
-    private void ApplyBestStrategyButton_Click(object sender, RoutedEventArgs e)
+    private async void ApplyBestStrategyButton_Click(object sender, RoutedEventArgs e)
     {
         if (string.IsNullOrEmpty(_bestPresetFound)) return;
 
-        var gf = PresetManager.GetGameFilterConfig();
-        string installResult = ZapretService.InstallService(_bestPresetFound, gf.Mode);
-        if (ZapretService.IsServiceInstalled())
+        var btn = sender as Button;
+        if (btn != null) btn.IsEnabled = false;
+        try
         {
-            SettingsManager.Instance.LastSelectedPreset = _bestPresetFound;
-            SettingsManager.Save();
+            var preset = _bestPresetFound;
+            var gf = PresetManager.GetGameFilterConfig();
+            var installResult = await Task.Run(() => ZapretService.InstallServiceDetailed(preset, gf.Mode));
+            if (installResult.Success)
+            {
+                SettingsManager.Instance.LastSelectedPreset = preset;
+                SettingsManager.Save();
 
-            if (StatusStripTextBlock != null)
-                StatusStripTextBlock.Text = LocalizationService.T($"Стратегия «{_bestPresetFound}» установлена как служба", $"Strategy \"{_bestPresetFound}\" installed as service");
+                if (StatusStripTextBlock != null)
+                    StatusStripTextBlock.Text = LocalizationService.T($"Стратегия «{preset}» установлена и запущена как служба", $"Strategy \"{preset}\" installed and started as service");
+            }
+            else if (StatusStripTextBlock != null)
+            {
+                StatusStripTextBlock.Text = installResult.Message;
+            }
         }
-        else if (StatusStripTextBlock != null)
+        finally
         {
-            StatusStripTextBlock.Text = installResult;
+            if (btn != null) btn.IsEnabled = true;
         }
     }
 

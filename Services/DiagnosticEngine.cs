@@ -550,25 +550,26 @@ public static class DiagnosticEngine
         }
 
         using var proc = new Process { StartInfo = psi };
-        var sbOut = new StringBuilder();
-        var sbErr = new StringBuilder();
-
-        proc.OutputDataReceived += (s, e) => { if (e.Data != null) sbOut.AppendLine(e.Data); };
-        proc.ErrorDataReceived += (s, e) => { if (e.Data != null) sbErr.AppendLine(e.Data); };
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutCts.CancelAfter(TimeSpan.FromSeconds(30));
 
         proc.Start();
-        proc.BeginOutputReadLine();
-        proc.BeginErrorReadLine();
+        var stdoutTask = proc.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+        var stderrTask = proc.StandardError.ReadToEndAsync(timeoutCts.Token);
 
         try
         {
-            await proc.WaitForExitAsync(ct);
-            return (sbOut.ToString().Trim(), sbErr.ToString().Trim(), proc.ExitCode);
+            await proc.WaitForExitAsync(timeoutCts.Token);
+            var stdout = await stdoutTask;
+            var stderr = await stderrTask;
+            return (stdout.Trim(), stderr.Trim(), proc.ExitCode);
         }
         catch (OperationCanceledException)
         {
-            try { proc.Kill(true); } catch { }
-            throw;
+            try { proc.Kill(entireProcessTree: true); } catch { }
+            if (ct.IsCancellationRequested)
+                throw;
+            return ("", "curl timed out", -1);
         }
     }
 

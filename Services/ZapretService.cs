@@ -29,6 +29,23 @@ public static class ZapretService
     private const int MaxLogHistory = 2000;
 
     public sealed record ListApplyResult(bool LocalRestarted, bool ServiceSynced, bool ServiceRestarted, string? Error);
+    public sealed record CommandExecutionResult(
+        int ExitCode,
+        string StdOut,
+        string StdErr,
+        bool TimedOut,
+        string? ErrorMessage)
+    {
+        public bool Success => !TimedOut && ExitCode == 0 && string.IsNullOrEmpty(ErrorMessage);
+        public string CombinedOutput => string.IsNullOrWhiteSpace(StdErr)
+            ? StdOut
+            : (string.IsNullOrWhiteSpace(StdOut) ? $"Error: {StdErr}" : $"{StdOut}\nError: {StdErr}");
+    }
+    public sealed record ServiceInstallResult(
+        bool Success,
+        bool ServiceInstalled,
+        bool ServiceRunning,
+        string Message);
     public sealed record ZapretStopResult(
         bool HadLocalProcess,
         bool KilledOrphans,
@@ -74,7 +91,31 @@ public static class ZapretService
     }
     public static bool IsDiagnosticsRunning { get; set; } = false;
 
-    private static string RunElevated(string fileName, string arguments, int timeoutMs = 15000)
+    private static Encoding GetConsoleProcessEncoding()
+    {
+        try
+        {
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            return Encoding.GetEncoding(System.Globalization.CultureInfo.CurrentCulture.TextInfo.OEMCodePage);
+        }
+        catch
+        {
+            return Encoding.UTF8;
+        }
+    }
+
+    private static string WaitReadTask(Task<string> task, int drainMs)
+    {
+        try
+        {
+            if (task.Wait(drainMs) && task.IsCompletedSuccessfully)
+                return task.Result;
+        }
+        catch { }
+        return "";
+    }
+
+    private static CommandExecutionResult RunElevatedWithResult(string fileName, string arguments, int timeoutMs = 15000)
     {
         var tmpOut = Path.GetTempFileName();
         try
@@ -103,20 +144,44 @@ public static class ZapretService
                 WindowStyle = ProcessWindowStyle.Hidden
             };
             using var proc = Process.Start(psi);
-            if (proc == null) return "[ERROR] Не удалось запустить процесс";
-            proc.WaitForExit(timeoutMs);
-            if (File.Exists(tmpOut))
-                return File.ReadAllText(tmpOut, Encoding.UTF8).Trim();
-            return "";
+            if (proc == null)
+            {
+                return new CommandExecutionResult(-1, "", "", false, "Не удалось запустить процесс");
+            }
+
+            bool exited = proc.WaitForExit(timeoutMs);
+            var consoleEnc = GetConsoleProcessEncoding();
+            if (!exited)
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { }
+                try { proc.WaitForExit(2000); } catch { }
+                string partial = "";
+                try { if (File.Exists(tmpOut)) partial = File.ReadAllText(tmpOut, consoleEnc).Trim(); } catch { }
+                return new CommandExecutionResult(-1, partial, "", true, $"Превышен таймаут запуска {fileName} ({timeoutMs} мс)");
+            }
+
+            int exitCode = 0;
+            try { exitCode = proc.ExitCode; } catch { }
+            string output = "";
+            try { if (File.Exists(tmpOut)) output = File.ReadAllText(tmpOut, consoleEnc).Trim(); } catch { }
+            return new CommandExecutionResult(exitCode, output, "", false, null);
         }
         catch (Exception ex)
         {
-            return $"[ERROR] {ex.Message}";
+            return new CommandExecutionResult(-1, "", "", false, ex.Message);
         }
         finally
         {
             try { File.Delete(tmpOut); } catch { }
         }
+    }
+
+    private static string RunElevated(string fileName, string arguments, int timeoutMs = 15000)
+    {
+        var res = RunElevatedWithResult(fileName, arguments, timeoutMs);
+        if (!string.IsNullOrEmpty(res.ErrorMessage))
+            return $"[ERROR] {res.ErrorMessage}";
+        return res.StdOut;
     }
 
     public static string FindZapretRoot()
@@ -642,10 +707,11 @@ public static class ZapretService
         return killedAny;
     }
 
-    public static string ExecuteCommand(string fileName, string arguments)
+    public static CommandExecutionResult ExecuteCommandWithResult(string fileName, string arguments, int timeoutMs = 15000)
     {
         try
         {
+            var consoleEnc = GetConsoleProcessEncoding();
             var startInfo = new ProcessStartInfo
             {
                 FileName = fileName,
@@ -654,22 +720,61 @@ public static class ZapretService
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8
+                StandardOutputEncoding = consoleEnc,
+                StandardErrorEncoding = consoleEnc
             };
             using var process = Process.Start(startInfo);
-            if (process == null) return RunElevated(fileName, arguments);
-            var output = process.StandardOutput.ReadToEnd();
-            var error = process.StandardError.ReadToEnd();
-            process.WaitForExit();
-            if (process.ExitCode == 5 || output.Contains("Access is denied", StringComparison.OrdinalIgnoreCase))
-                return RunElevated(fileName, arguments);
-            return string.IsNullOrWhiteSpace(error) ? output : $"{output}\nError: {error}";
+            if (process == null)
+                return RunElevatedWithResult(fileName, arguments, timeoutMs);
+
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
+
+            bool exited = process.WaitForExit(timeoutMs);
+            if (!exited)
+            {
+                try { process.Kill(entireProcessTree: true); } catch { }
+                try { process.WaitForExit(2000); } catch { }
+            }
+
+            var output = WaitReadTask(stdoutTask, 2000).Trim();
+            var error = WaitReadTask(stderrTask, 2000).Trim();
+
+            if (!exited)
+            {
+                return new CommandExecutionResult(
+                    -1,
+                    output,
+                    error,
+                    TimedOut: true,
+                    ErrorMessage: $"Команда {fileName} превысила таймаут ({timeoutMs} мс)");
+            }
+
+            int exitCode = process.ExitCode;
+            if (exitCode == 5 ||
+                output.Contains("Access is denied", StringComparison.OrdinalIgnoreCase) ||
+                error.Contains("Access is denied", StringComparison.OrdinalIgnoreCase))
+            {
+                return RunElevatedWithResult(fileName, arguments, timeoutMs);
+            }
+
+            return new CommandExecutionResult(exitCode, output, error, TimedOut: false, ErrorMessage: null);
         }
         catch (Exception ex)
         {
-            return $"Исключение при вызове {fileName}: {ex.Message}";
+            return new CommandExecutionResult(-1, "", "", TimedOut: false, ErrorMessage: $"Исключение при вызове {fileName}: {ex.Message}");
         }
+    }
+
+    public static string ExecuteCommand(string fileName, string arguments)
+        => ExecuteCommand(fileName, arguments, 15000);
+
+    public static string ExecuteCommand(string fileName, string arguments, int timeoutMs)
+    {
+        var res = ExecuteCommandWithResult(fileName, arguments, timeoutMs);
+        if (!string.IsNullOrEmpty(res.ErrorMessage))
+            return $"[ERROR] {res.ErrorMessage}";
+        return res.CombinedOutput;
     }
 
     public static bool IsServiceInstalled() => Win32ServiceManager.IsServiceInstalled("zapret");
@@ -688,7 +793,108 @@ public static class ZapretService
         };
     }
 
-    public static string InstallService(string batchFilename, string? gameFilterMode = null)
+    private static string ExtractFirstUsefulLine(params string?[] candidates)
+    {
+        foreach (var raw in candidates)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var line = raw
+                .Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(l => l.Trim())
+                .FirstOrDefault(l => !string.IsNullOrEmpty(l));
+            if (!string.IsNullOrEmpty(line))
+                return line;
+        }
+        return "";
+    }
+
+    internal static bool StartAndVerifyService(string serviceName, out string? failureReason)
+    {
+        failureReason = null;
+        var win32Start = Win32ServiceManager.StartWin32ServiceDetailed(serviceName);
+        CommandExecutionResult? scRes = null;
+
+        if (!win32Start.Success)
+        {
+            Log($"[SERVICE WARNING] Win32 StartService({serviceName}) завершился ошибкой: {win32Start.ErrorMessage}. Пробуем sc.exe start...");
+            scRes = ExecuteCommandWithResult("sc.exe", $"start {serviceName}", timeoutMs: 15000);
+            Log($"[SERVICE] sc.exe start {serviceName}: exit={scRes.ExitCode}, timedOut={scRes.TimedOut}, out={ExtractFirstUsefulLine(scRes.StdOut, scRes.StdErr, scRes.ErrorMessage)}");
+
+            var afterFallback = Win32ServiceManager.QueryServiceStatusDetailed(serviceName);
+            bool scAccepted = scRes.Success || scRes.ExitCode == 1056;
+            if (!scAccepted && afterFallback.StatusName is not ("RUNNING" or "START_PENDING"))
+            {
+                var detailParts = new List<string>();
+                if (!string.IsNullOrWhiteSpace(win32Start.ErrorMessage))
+                    detailParts.Add(win32Start.ErrorMessage);
+
+                if (scRes.TimedOut)
+                    detailParts.Add($"sc.exe: timeout");
+                else if (!string.IsNullOrWhiteSpace(scRes.ErrorMessage))
+                    detailParts.Add($"sc.exe: {scRes.ErrorMessage}");
+                else
+                {
+                    var scDetail = ExtractFirstUsefulLine(scRes.StdErr, scRes.StdOut);
+                    detailParts.Add(string.IsNullOrEmpty(scDetail)
+                        ? $"sc.exe exit={scRes.ExitCode}"
+                        : $"sc.exe exit={scRes.ExitCode}: {scDetail}");
+                }
+
+                if (afterFallback.Installed)
+                {
+                    detailParts.Add($"status={afterFallback.StatusName}, win32Exit={afterFallback.Win32ExitCode}");
+                }
+                else
+                {
+                    detailParts.Add($"status={afterFallback.StatusName}");
+                }
+
+                failureReason = string.Join("; ", detailParts);
+                return false;
+            }
+        }
+
+        // Poll actual service status for up to 5 seconds and confirm it stays RUNNING.
+        Win32ServiceManager.ServiceStatusSnapshot lastSnap = Win32ServiceManager.QueryServiceStatusDetailed(serviceName);
+        for (int i = 0; i < 25; i++)
+        {
+            lastSnap = Win32ServiceManager.QueryServiceStatusDetailed(serviceName);
+            if (lastSnap.StatusName == "RUNNING")
+            {
+                System.Threading.Thread.Sleep(400);
+                var confirmSnap = Win32ServiceManager.QueryServiceStatusDetailed(serviceName);
+                if (confirmSnap.StatusName == "RUNNING")
+                    return true;
+
+                lastSnap = confirmSnap;
+                break;
+            }
+
+            if (lastSnap.StatusName != "START_PENDING")
+                break;
+
+            System.Threading.Thread.Sleep(200);
+        }
+
+        var parts = new List<string> { $"status={lastSnap.StatusName}" };
+        if (lastSnap.Win32ExitCode != 0)
+            parts.Add($"win32Exit={lastSnap.Win32ExitCode}");
+        if (lastSnap.ServiceSpecificExitCode != 0)
+            parts.Add($"serviceExit={lastSnap.ServiceSpecificExitCode}");
+        if (!win32Start.Success && !string.IsNullOrWhiteSpace(win32Start.ErrorMessage))
+            parts.Add(win32Start.ErrorMessage);
+        if (scRes != null && !scRes.Success)
+        {
+            var scLine = ExtractFirstUsefulLine(scRes.ErrorMessage, scRes.StdErr, scRes.StdOut);
+            if (!string.IsNullOrEmpty(scLine))
+                parts.Add($"sc.exe: {scLine}");
+        }
+
+        failureReason = string.Join("; ", parts);
+        return false;
+    }
+
+    public static ServiceInstallResult InstallServiceDetailed(string batchFilename, string? gameFilterMode = null)
     {
         Log("[SERVICE] Остановка и удаление предыдущей службы zapret...");
         RemoveService();
@@ -700,9 +906,13 @@ public static class ZapretService
         if (!ServiceStagingManager.PrepareAndVerifyServiceDirectory(out var serviceRoot, out var stageError))
         {
             Log($"[SERVICE ERROR] Не удалось подготовить защищённый каталог службы: {stageError}");
-            return LocalizationService.T(
-                $"Ошибка подготовки защищённого каталога службы: {stageError}",
-                $"Failed to prepare hardened service directory: {stageError}");
+            return new ServiceInstallResult(
+                false,
+                false,
+                false,
+                LocalizationService.T(
+                    $"Ошибка подготовки защищённого каталога службы: {stageError}",
+                    $"Failed to prepare hardened service directory: {stageError}"));
         }
 
         var winwsPath = Path.Combine(serviceRoot, "bin", "winws2.exe");
@@ -710,73 +920,117 @@ public static class ZapretService
         if (string.IsNullOrWhiteSpace(args))
         {
             ServiceStagingManager.CleanupServiceDirectory();
-            return LocalizationService.T(
-                "Ошибка разбора параметров выбранного пресета для службы.",
-                "Failed to parse selected preset arguments for service.");
+            return new ServiceInstallResult(
+                false,
+                false,
+                false,
+                LocalizationService.T(
+                    "Ошибка разбора параметров выбранного пресета для службы.",
+                    "Failed to parse selected preset arguments for service."));
         }
 
         if (!ServiceStagingManager.VerifyServiceIntegrity(serviceRoot, out var preCreateErr))
         {
             ServiceStagingManager.CleanupServiceDirectory();
             Log($"[SERVICE ERROR] Нарушена целостность файлов перед созданием службы: {preCreateErr}");
-            return LocalizationService.T(
-                $"Ошибка целостности файлов службы: {preCreateErr}",
-                $"Service file integrity check failed: {preCreateErr}");
+            return new ServiceInstallResult(
+                false,
+                false,
+                false,
+                LocalizationService.T(
+                    $"Ошибка целостности файлов службы: {preCreateErr}",
+                    $"Service file integrity check failed: {preCreateErr}"));
         }
 
         var binaryPathWithArgs = $"\"{winwsPath}\" {args}";
         Log($"[SERVICE] Установка службы Windows zapret ({winwsPath}): {binaryPathWithArgs}");
 
-        bool created = Win32ServiceManager.CreateWinwsService(
+        var createWin32 = Win32ServiceManager.CreateWinwsServiceDetailed(
             "zapret",
             "zapret",
             binaryPathWithArgs,
             "Zapret DPI bypass software");
 
+        bool created = createWin32.Success;
+        string? createError = createWin32.ErrorMessage;
+
         if (!created)
         {
             var escaped = binaryPathWithArgs.Replace("\"", "\\\"");
-            var createResult = ExecuteCommand("sc.exe", $"create zapret binPath= \"{escaped}\" DisplayName= \"zapret\" start= auto");
-            created = createResult.Contains("SUCCESS", StringComparison.OrdinalIgnoreCase);
+            var scCreate = ExecuteCommandWithResult("sc.exe", $"create zapret binPath= \"{escaped}\" DisplayName= \"zapret\" start= auto", timeoutMs: 15000);
+            created = scCreate.Success || Win32ServiceManager.IsServiceInstalled("zapret");
+            if (!created)
+            {
+                var scLine = ExtractFirstUsefulLine(scCreate.ErrorMessage, scCreate.StdErr, scCreate.StdOut);
+                createError = string.IsNullOrEmpty(scLine)
+                    ? $"{createWin32.ErrorMessage}; sc.exe exit={scCreate.ExitCode}"
+                    : $"{createWin32.ErrorMessage}; sc.exe: {scLine}";
+            }
         }
 
-        if (created)
+        if (!created)
         {
-            if (!ServiceStagingManager.VerifyServiceIntegrity(serviceRoot, out var preStartErr))
-            {
-                RemoveService();
-                Log($"[SERVICE ERROR] Повторная проверка целостности перед запуском не пройдена: {preStartErr}");
-                return LocalizationService.T(
-                    $"Ошибка целостности файлов службы перед запуском: {preStartErr}",
-                    $"Pre-start service integrity check failed: {preStartErr}");
-            }
-
-            try
-            {
-                using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"System\CurrentControlSet\Services\zapret", true);
-                if (key != null)
-                {
-                    var strategyName = Path.GetFileNameWithoutExtension(batchFilename);
-                    key.SetValue("zapret-discord-youtube", strategyName);
-                }
-            }
-            catch (Exception ex)
-            {
-                Log($"[SERVICE WARNING] Не удалось записать имя стратегии в реестр: {ex.Message}");
-            }
-
-            Log("[SERVICE] Запуск службы zapret...");
-            bool started = Win32ServiceManager.StartWin32Service("zapret");
-            if (!started)
-            {
-                ExecuteCommand("sc.exe", "start zapret");
-            }
-            return LocalizationService.T("Служба успешно установлена и запущена.", "Service installed and started.");
+            ServiceStagingManager.CleanupServiceDirectory();
+            Log($"[SERVICE ERROR] Не удалось создать службу zapret: {createError}");
+            return new ServiceInstallResult(
+                false,
+                false,
+                false,
+                LocalizationService.T(
+                    $"Ошибка при установке службы zapret: {createError}",
+                    $"Failed to install zapret service: {createError}"));
         }
 
-        ServiceStagingManager.CleanupServiceDirectory();
-        return LocalizationService.T("Ошибка при установке службы zapret.", "Failed to install zapret service.");
+        if (!ServiceStagingManager.VerifyServiceIntegrity(serviceRoot, out var preStartErr))
+        {
+            RemoveService();
+            Log($"[SERVICE ERROR] Повторная проверка целостности перед запуском не пройдена: {preStartErr}");
+            return new ServiceInstallResult(
+                false,
+                false,
+                false,
+                LocalizationService.T(
+                    $"Ошибка целостности файлов службы перед запуском: {preStartErr}",
+                    $"Pre-start service integrity check failed: {preStartErr}"));
+        }
+
+        try
+        {
+            using var key = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"System\CurrentControlSet\Services\zapret", true);
+            if (key != null)
+            {
+                var strategyName = Path.GetFileNameWithoutExtension(batchFilename);
+                key.SetValue("zapret-discord-youtube", strategyName);
+            }
+        }
+        catch (Exception ex)
+        {
+            Log($"[SERVICE WARNING] Не удалось записать имя стратегии в реестр: {ex.Message}");
+        }
+
+        Log("[SERVICE] Запуск службы zapret...");
+        if (StartAndVerifyService("zapret", out var startError))
+        {
+            Log("[SERVICE] Служба zapret установлена и запущена (RUNNING).");
+            return new ServiceInstallResult(
+                true,
+                true,
+                true,
+                LocalizationService.T("Служба успешно установлена и запущена.", "Service installed and started."));
+        }
+
+        Log($"[SERVICE ERROR] Служба zapret установлена, но не запущена: {startError}");
+        return new ServiceInstallResult(
+            false,
+            IsServiceInstalled(),
+            false,
+            LocalizationService.T(
+                $"Служба установлена, но не запущена: {startError}",
+                $"Service installed, but failed to start: {startError}"));
     }
+
+    public static string InstallService(string batchFilename, string? gameFilterMode = null)
+        => InstallServiceDetailed(batchFilename, gameFilterMode).Message;
 
     public static string? GetInstalledServiceStrategy()
     {
@@ -836,6 +1090,8 @@ public static class ZapretService
         ServiceStagingManager.CleanupServiceDirectory();
         return "Служба zapret удалена.";
     }
+
+    internal static void LogExternal(string message) => Log(message);
 
     private static void Log(string message)
     {
@@ -1151,19 +1407,17 @@ public static class ZapretService
                 if (!File.Exists(presetPath))
                     servicePreset = presetToRestart;
 
-                string installRes = InstallService(servicePreset, freshGameFilterMode);
-                bool stillRunning = IsServiceInstalled() &&
-                                    string.Equals(GetServiceStatus(), "RUNNING", StringComparison.OrdinalIgnoreCase);
-                serviceSynced = IsServiceInstalled();
-                serviceRestarted = stillRunning;
-                if (stillRunning)
+                var installRes = InstallServiceDetailed(servicePreset, freshGameFilterMode);
+                serviceSynced = installRes.ServiceInstalled;
+                serviceRestarted = installRes.Success && installRes.ServiceRunning;
+                if (serviceRestarted)
                 {
                     Log($"[SERVICE] Параметры обновлены, служба zapret переустановлена и перезапущена ({servicePreset}).");
                 }
                 else
                 {
-                    error = installRes;
-                    Log($"[SERVICE ERROR] Не удалось применить новые параметры к службе zapret: {installRes}");
+                    error = installRes.Message;
+                    Log($"[SERVICE ERROR] Не удалось применить новые параметры к службе zapret: {installRes.Message}");
                 }
             }
             else
@@ -1203,22 +1457,16 @@ public static class ZapretService
                         System.Threading.Thread.Sleep(200);
                     }
 
-                    bool started = Win32ServiceManager.StartWin32Service("zapret");
-                    if (!started)
-                    {
-                        var scRes = ExecuteCommand("sc.exe", "start zapret");
-                        started = !scRes.Contains("[ERROR]", StringComparison.OrdinalIgnoreCase) &&
-                                  !scRes.Contains("FAILED", StringComparison.OrdinalIgnoreCase);
-                    }
-
-                    if (started)
+                    if (StartAndVerifyService("zapret", out var restartErr))
                     {
                         serviceRestarted = true;
                         Log("[SERVICE] Файлы синхронизированы, служба zapret перезапущена.");
                     }
                     else
                     {
-                        error = LocalizationService.T("Не удалось перезапустить службу zapret.", "Failed to restart zapret service.");
+                        error = LocalizationService.T(
+                            $"Не удалось перезапустить службу zapret: {restartErr}",
+                            $"Failed to restart zapret service: {restartErr}");
                         Log($"[SERVICE ERROR] {error}");
                     }
                 }
@@ -1314,40 +1562,142 @@ public static class ZapretService
         }
     }
 
+    private static readonly Regex ManagedHostsStartRegex = new(
+        @"^\s*#\s*zapret-discord-youtube\s+start\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex ManagedHostsEndRegex = new(
+        @"^\s*#\s*zapret-discord-youtube\s+end\s*$",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    public static string RemoveManagedZapretHostsBlocks(
+        string? content,
+        out int removedEntryCount,
+        out int removedBlockCount)
+    {
+        removedEntryCount = 0;
+        removedBlockCount = 0;
+
+        if (string.IsNullOrEmpty(content))
+            return "";
+
+        bool hadTrailingNewline = content.EndsWith('\n') || content.EndsWith('\r');
+        string normalized = content.Replace("\r\n", "\n").Replace('\r', '\n');
+        var lines = normalized.Split('\n');
+        if (hadTrailingNewline && lines.Length > 0 && lines[^1].Length == 0)
+        {
+            Array.Resize(ref lines, lines.Length - 1);
+        }
+
+        var preserved = new List<string>(lines.Length);
+        for (int i = 0; i < lines.Length; i++)
+        {
+            if (ManagedHostsStartRegex.IsMatch(lines[i]))
+            {
+                int closingIndex = -1;
+                for (int j = i + 1; j < lines.Length; j++)
+                {
+                    if (ManagedHostsStartRegex.IsMatch(lines[j]))
+                    {
+                        // Current start marker is unclosed; do not consume across another block.
+                        break;
+                    }
+
+                    if (ManagedHostsEndRegex.IsMatch(lines[j]))
+                    {
+                        closingIndex = j;
+                        break;
+                    }
+                }
+
+                if (closingIndex >= 0)
+                {
+                    removedBlockCount++;
+                    for (int k = i + 1; k < closingIndex; k++)
+                    {
+                        var trimmed = lines[k].Trim();
+                        if (!string.IsNullOrEmpty(trimmed) && !trimmed.StartsWith('#'))
+                            removedEntryCount++;
+                    }
+
+                    i = closingIndex;
+                    // Avoid stacking duplicate blank lines around a removed block.
+                    if (i + 1 < lines.Length &&
+                        string.IsNullOrWhiteSpace(lines[i + 1]) &&
+                        (preserved.Count == 0 || string.IsNullOrWhiteSpace(preserved[^1])))
+                    {
+                        i++;
+                    }
+                    continue;
+                }
+            }
+
+            preserved.Add(lines[i]);
+        }
+
+        while (preserved.Count > 0 && string.IsNullOrWhiteSpace(preserved[^1]) && removedBlockCount > 0)
+        {
+            preserved.RemoveAt(preserved.Count - 1);
+        }
+
+        if (preserved.Count == 0)
+            return "";
+
+        var result = string.Join("\r\n", preserved);
+        if (hadTrailingNewline || removedBlockCount > 0)
+            result += "\r\n";
+        return result;
+    }
+
     public static async Task<(bool Success, int RemovedCount)> CleanHostsDiscordEntriesAsync()
     {
         var hostsFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers", "etc", "hosts");
         try
         {
-            Log("[SERVICE] Очистка файла hosts от устаревших записей Discord/YouTube...");
+            Log("[SERVICE] Очистка управляемых блоков Zapret в файле hosts...");
             if (!File.Exists(hostsFile)) return (true, 0);
 
             var localContent = await File.ReadAllTextAsync(hostsFile, Encoding.UTF8);
-            var lines = localContent.Split(new[] { "\r\n", "\n" }, StringSplitOptions.None);
+            var cleanedContent = RemoveManagedZapretHostsBlocks(
+                localContent,
+                out int removedEntries,
+                out int removedBlocks);
 
-            var cleanLines = lines.Where(l =>
-                !l.Contains("discord", StringComparison.OrdinalIgnoreCase) &&
-                !l.Contains("youtube.com", StringComparison.OrdinalIgnoreCase) &&
-                !l.Contains("youtu.be", StringComparison.OrdinalIgnoreCase) &&
-                !l.Contains("zapret-tracker", StringComparison.OrdinalIgnoreCase)
-            ).ToList();
-
-            int removed = lines.Length - cleanLines.Count;
-            if (removed <= 0)
+            if (removedBlocks <= 0)
             {
-                Log("[SERVICE] В файле hosts нет конфликтующих записей.");
+                Log("[SERVICE] В файле hosts нет управляемых блоков Zapret.");
                 return (true, 0);
             }
 
-            var tempFile = Path.GetTempFileName();
-            await File.WriteAllLinesAsync(tempFile, cleanLines, ListFileHelper.Utf8NoBom);
+            try
+            {
+                await File.WriteAllTextAsync(hostsFile, cleanedContent, ListFileHelper.Utf8NoBom);
+                ExecuteCommandWithResult("ipconfig.exe", "/flushdns", timeoutMs: 10000);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                var tempFile = Path.GetTempFileName();
+                try
+                {
+                    await File.WriteAllTextAsync(tempFile, cleanedContent, ListFileHelper.Utf8NoBom);
+                    var arguments = $"/c copy /y \"{tempFile}\" \"{hostsFile}\" && ipconfig /flushdns";
+                    var elevatedRes = RunElevatedWithResult("cmd.exe", arguments, timeoutMs: 15000);
+                    if (!elevatedRes.Success)
+                    {
+                        var reason = ExtractFirstUsefulLine(elevatedRes.ErrorMessage, elevatedRes.StdErr, elevatedRes.StdOut);
+                        Log($"[SERVICE ERROR] Не удалось очистить hosts с повышением прав: {reason}");
+                        return (false, 0);
+                    }
+                }
+                finally
+                {
+                    try { File.Delete(tempFile); } catch { }
+                }
+            }
 
-            var arguments = $"/c copy /y \"{tempFile}\" \"{hostsFile}\" & ipconfig /flushdns";
-            var res = RunElevated("cmd.exe", arguments);
-
-            try { File.Delete(tempFile); } catch { }
-            Log($"[SERVICE] Удалено {removed} записей из hosts. Результат: {res}");
-            return (true, removed);
+            int reportedRemoved = removedEntries > 0 ? removedEntries : removedBlocks;
+            Log($"[SERVICE] Удалены управляемые блоки Zapret из hosts (блоков: {removedBlocks}, записей: {reportedRemoved}).");
+            return (true, reportedRemoved);
         }
         catch (Exception ex)
         {
@@ -1378,9 +1728,7 @@ public static class ZapretService
             }
 
             var localContent = File.Exists(hostsFile) ? await File.ReadAllTextAsync(hostsFile, Encoding.UTF8) : "";
-
-            var pattern = @"#\s*zapret-discord-youtube\s*start.*#\s*zapret-discord-youtube\s*end";
-            var cleanContent = Regex.Replace(localContent, pattern, "", RegexOptions.Singleline | RegexOptions.IgnoreCase).Trim();
+            var cleanContent = RemoveManagedZapretHostsBlocks(localContent, out _, out _).TrimEnd();
 
             var managedBlock = "# zapret-discord-youtube start\r\n" + content.Trim() + "\r\n# zapret-discord-youtube end";
             var newHostsContent = string.IsNullOrEmpty(cleanContent)
@@ -1390,15 +1738,27 @@ public static class ZapretService
             try
             {
                 await File.WriteAllTextAsync(hostsFile, newHostsContent, ListFileHelper.Utf8NoBom);
-                ExecuteCommand("ipconfig.exe", "/flushdns");
+                ExecuteCommandWithResult("ipconfig.exe", "/flushdns", timeoutMs: 10000);
             }
             catch (UnauthorizedAccessException)
             {
                 var tempFile = Path.GetTempFileName();
-                await File.WriteAllTextAsync(tempFile, newHostsContent, ListFileHelper.Utf8NoBom);
-                var arguments = $"/c copy /y \"{tempFile}\" \"{hostsFile}\" & ipconfig /flushdns";
-                RunElevated("cmd.exe", arguments);
-                try { File.Delete(tempFile); } catch { }
+                try
+                {
+                    await File.WriteAllTextAsync(tempFile, newHostsContent, ListFileHelper.Utf8NoBom);
+                    var arguments = $"/c copy /y \"{tempFile}\" \"{hostsFile}\" && ipconfig /flushdns";
+                    var elevatedRes = RunElevatedWithResult("cmd.exe", arguments, timeoutMs: 15000);
+                    if (!elevatedRes.Success)
+                    {
+                        var reason = ExtractFirstUsefulLine(elevatedRes.ErrorMessage, elevatedRes.StdErr, elevatedRes.StdOut);
+                        Log($"[SERVICE ERROR] Не удалось обновить hosts с повышением прав: {reason}");
+                        return false;
+                    }
+                }
+                finally
+                {
+                    try { File.Delete(tempFile); } catch { }
+                }
             }
 
             Log("[SERVICE] Файл hosts обновлён после проверки SHA-256.");
