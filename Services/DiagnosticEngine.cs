@@ -30,7 +30,8 @@ public record DiagnosticProgressEvent(
     bool IsError = false,
     string? PresetName = null,
     PresetResult? Result = null,
-    string? ReportPath = null);
+    string? ReportPath = null,
+    long RunId = 0);
 
 public class DiagnosticOptions
 {
@@ -40,6 +41,7 @@ public class DiagnosticOptions
     public int InitDelaySeconds { get; init; } = 3;
     public string GameFilterMode { get; init; } = "disabled";
     public string CustomDpiHost { get; init; } = "";
+    public long RunId { get; init; } = 0;
 }
 
 public record PresetResult(
@@ -49,7 +51,24 @@ public record PresetResult(
     int Unsup,
     int Blocked,
     long AvgPingMs,
-    bool IsDpi = false);
+    bool IsDpi = false,
+    int ExpectedChecks = 0,
+    int PingMeasuredCount = 0,
+    int ExpectedPingCount = 0);
+
+public enum HttpCheckOutcome
+{
+    Ok,
+    Fail,
+    Unsupported,
+    Blocked
+}
+
+public readonly record struct HttpCheckClassification(
+    HttpCheckOutcome Outcome,
+    int HttpStatusCode,
+    string LabelSuffix,
+    string Reason);
 
 public record TargetConfig(string Name, string? Url, string? PingHost);
 
@@ -60,141 +79,329 @@ internal record DpiTarget(string Id, string Provider, string Country, string Hos
 public static class DiagnosticEngine
 {
     private static readonly int MaxParallel = Math.Min(16, Math.Max(8, Environment.ProcessorCount * 2));
+    private static readonly SemaphoreSlim RunGate = new(1, 1);
+    private static long _nextRunId;
+    private static long _activeRunId;
+
+    private static readonly Regex DnsHijackRegex = new(
+        @"Could not resolve host|certificate|SSL certificate problem|self[- ]?signed|certificate verify failed|unable to get local issuer certificate",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex UnsupportedRegex = new(
+        @"does not support|not supported|protocol\s+'?.+'?\s+not\s+supported|unsupported protocol|TLS.*not supported|Unrecognized option|Unknown option|unsupported option|unsupported feature",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    private static readonly Regex BlockStubPatternRegex = new(
+        @"warning\.rt\.ru|zapret-info|eais\.rkn|rkn\.gov\.ru|blocklist|blocked|forbidden|access[-_.]?denied|isp[-_.]?block|captive|lawfilter|netpolice|/block(\b|/|$)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    public static bool IsRunActive => Volatile.Read(ref _activeRunId) != 0;
+
+    private sealed class RunScopedProgress : IProgress<DiagnosticProgressEvent>
+    {
+        private readonly IProgress<DiagnosticProgressEvent> _inner;
+        private readonly long _runId;
+
+        public RunScopedProgress(IProgress<DiagnosticProgressEvent> inner, long runId)
+        {
+            _inner = inner;
+            _runId = runId;
+        }
+
+        public void Report(DiagnosticProgressEvent value)
+        {
+            _inner.Report(value with { RunId = _runId });
+        }
+    }
 
     public static async Task RunAsync(
         DiagnosticOptions options,
         IProgress<DiagnosticProgressEvent> progress,
         CancellationToken ct)
     {
-        var root = ZapretService.FindZapretRoot();
-        var listsDir = ZapretService.FindListsDirectory();
-        var curlPath = FindCurl(root);
-        var startedAt = DateTimeOffset.Now;
-
-        PresetManager.EnsureUserListsExist();
-        ZapretService.EnableTcpTimestamps();
-
-        string ytWsMode = PresetManager.GetYoutubeWsMode();
-        string originalIpset = PresetManager.GetIpsetStatus();
-
-        Log(progress, $"[INFO] Движок тестирования: {curlPath}");
-        Log(progress, $"[INFO] Ядро Zapret: Flowseal {ZapretService.GetLocalZapretVersion()} (winws2.exe)");
-        Log(progress, $"[INFO] Режим проверки: {options.TestType.ToUpperInvariant()} | YouTube WS: {ytWsMode} | IPSet: {originalIpset}");
-
-        if (!string.Equals(ytWsMode, "disabled", StringComparison.OrdinalIgnoreCase) &&
-            options.TestType == "standard")
-        {
-            Log(progress, "[NOTE] При активном YouTube WS статус YouTubeVideoRedirect в тестах может отображаться некорректно — проверяйте видео по факту.");
-        }
-
-        var ipsetFlagFile = Path.Combine(root, "ipset_switched.flag");
+        bool lockAcquired = false;
+        long runId = options.RunId > 0 ? options.RunId : Interlocked.Increment(ref _nextRunId);
+        var scopedProgress = new RunScopedProgress(progress, runId);
+        string listsDir = "";
+        string ipsetFlagFile = "";
         bool ipsetSwitched = false;
-
-        if (File.Exists(ipsetFlagFile))
-        {
-            Log(progress, "[INFO] Обнаружен флаг незавершенного теста ipset. Восстанавливаем...");
-            RestoreIpset(listsDir);
-            TryDelete(ipsetFlagFile);
-            originalIpset = PresetManager.GetIpsetStatus();
-        }
-
-        // Flowseal v2.0.0 switches ipset to 'any' ONLY for DPI TCP 16-20 suite.
-        if (options.TestType == "dpi" && originalIpset != "any")
-        {
-            Log(progress, $"[WARN] IPSet находится в режиме '{originalIpset}'. Временно переключаем в 'any' для точного DPI-теста...");
-            SwitchIpsetToAny(listsDir);
-            File.WriteAllText(ipsetFlagFile, "", ListFileHelper.Utf8NoBom);
-            ipsetSwitched = true;
-        }
-
-        var standardTargets = options.TestType == "standard" ? LoadTargets(root) : new List<TargetConfig>();
-        var dpiTargets = options.TestType == "dpi" ? await BuildDpiTargetsAsync(options.CustomDpiHost, options.TimeoutSeconds, progress, ct) : new List<DpiTarget>();
-
-        if (options.TestType == "standard")
-            Log(progress, $"[INFO] Загружено целей из targets.txt: {standardTargets.Count}");
-        else
-            Log(progress, $"[INFO] Загружено DPI-целей (TCP 16-20): {dpiTargets.Count}");
-
-        var allResults = new List<(PresetResult Result, List<string> DetailLines)>();
-        var failedConfigs = new List<string>();
-        string? reportPath = null;
 
         try
         {
+            await RunGate.WaitAsync(ct);
+            lockAcquired = true;
+            ct.ThrowIfCancellationRequested();
+
+            Interlocked.Exchange(ref _activeRunId, runId);
+            ZapretService.IsDiagnosticsRunning = true;
+
+            var root = ZapretService.FindZapretRoot();
+            listsDir = ZapretService.FindListsDirectory();
+            var curlPath = FindCurl(root);
+            var startedAt = DateTimeOffset.Now;
+
+            PresetManager.EnsureUserListsExist();
+            ZapretService.EnableTcpTimestamps();
+
+            string ytWsMode = PresetManager.GetYoutubeWsMode();
+            string originalIpset = PresetManager.GetIpsetStatus();
+
+            Log(scopedProgress, $"[INFO] Движок тестирования: {curlPath}");
+            Log(scopedProgress, $"[INFO] Ядро Zapret: Flowseal {ZapretService.GetLocalZapretVersion()} (winws2.exe)");
+            Log(scopedProgress, $"[INFO] Режим проверки: {options.TestType.ToUpperInvariant()} | YouTube WS: {ytWsMode} | IPSet: {originalIpset}");
+
+            if (!string.Equals(ytWsMode, "disabled", StringComparison.OrdinalIgnoreCase) &&
+                options.TestType == "standard")
+            {
+                Log(scopedProgress, "[NOTE] При активном YouTube WS статус YouTubeVideoRedirect в тестах может отображаться некорректно — проверяйте видео по факту.");
+            }
+
+            ipsetFlagFile = Path.Combine(root, "ipset_switched.flag");
+
+            if (File.Exists(ipsetFlagFile))
+            {
+                Log(scopedProgress, "[INFO] Обнаружен флаг незавершенного теста ipset. Восстанавливаем...");
+                RestoreIpset(listsDir);
+                TryDelete(ipsetFlagFile);
+                originalIpset = PresetManager.GetIpsetStatus();
+            }
+
+            // Flowseal v2.0.0 switches ipset to 'any' ONLY for DPI TCP 16-20 suite.
+            if (options.TestType == "dpi" && originalIpset != "any")
+            {
+                Log(scopedProgress, $"[WARN] IPSet находится в режиме '{originalIpset}'. Временно переключаем в 'any' для точного DPI-теста...");
+                SwitchIpsetToAny(listsDir);
+                File.WriteAllText(ipsetFlagFile, "", ListFileHelper.Utf8NoBom);
+                ipsetSwitched = true;
+            }
+
+            var standardTargets = options.TestType == "standard" ? LoadTargets(root) : new List<TargetConfig>();
+            var dpiTargets = options.TestType == "dpi"
+                ? await BuildDpiTargetsAsync(options.CustomDpiHost, options.TimeoutSeconds, scopedProgress, ct)
+                : new List<DpiTarget>();
+
+            if (options.TestType == "standard")
+                Log(scopedProgress, $"[INFO] Загружено целей из targets.txt: {standardTargets.Count}");
+            else
+                Log(scopedProgress, $"[INFO] Загружено DPI-целей (TCP 16-20): {dpiTargets.Count}");
+
+            var allResults = new List<(PresetResult Result, List<string> DetailLines)>();
+            var failedConfigs = new List<string>();
+            string? reportPath = null;
+
             int configNum = 0;
             foreach (var preset in options.Presets)
             {
                 ct.ThrowIfCancellationRequested();
                 configNum++;
 
-                Log(progress, "");
-                Log(progress, "--------------------------------------------------------------");
-                Log(progress, $"  [{configNum}/{options.Presets.Count}] {preset}");
-                Log(progress, "--------------------------------------------------------------");
+                Log(scopedProgress, "");
+                Log(scopedProgress, "--------------------------------------------------------------");
+                Log(scopedProgress, $"  [{configNum}/{options.Presets.Count}] {preset}");
+                Log(scopedProgress, "--------------------------------------------------------------");
 
-                progress.Report(new DiagnosticProgressEvent(
+                scopedProgress.Report(new DiagnosticProgressEvent(
                     DiagnosticEventType.PresetStarted, $"[START] Проверка стратегии: {preset}", PresetName: preset));
 
                 ZapretService.KillAllWinwsProcesses();
                 await Task.Delay(120, ct);
 
-                using var winws = StartWinwsForPreset(root, preset, options.GameFilterMode, progress);
+                using var winws = StartWinwsForPreset(root, preset, options.GameFilterMode, scopedProgress);
                 if (winws == null || !await WaitWinwsReadyAsync(winws, ct))
                 {
                     failedConfigs.Add(preset);
-                    Log(progress, $"[SKIP] Стратегия '{preset}' не запустилась (winws2.exe недоступен).", isError: true);
+                    Log(scopedProgress, $"[SKIP] Стратегия '{preset}' не запустилась (winws2.exe недоступен).", isError: true);
                     try { if (winws != null && !winws.HasExited) winws.Kill(true); } catch { }
                     continue;
                 }
 
-                Log(progress, "[INFO] Тестирование с изоляцией от прокси (--noproxy *)...");
+                Log(scopedProgress, "[INFO] Тестирование с изоляцией от прокси (--noproxy *)...");
 
                 if (options.TestType == "dpi")
                 {
-                    var (result, details) = await RunDpiTestsAsync(curlPath, dpiTargets, options.TimeoutSeconds, preset, progress, ct);
+                    var (result, details) = await RunDpiTestsAsync(curlPath, dpiTargets, options.TimeoutSeconds, preset, scopedProgress, ct);
                     allResults.Add((result, details));
-                    Log(progress, $"  -> Итог '{preset}': OK={result.Ok}, Fail={result.Fail}, Unsup={result.Unsup}, Blocked={result.Blocked}");
-                    progress.Report(new DiagnosticProgressEvent(
+                    Log(scopedProgress, $"  -> Итог '{preset}': OK={result.Ok}, Fail={result.Fail}, Unsup={result.Unsup}, Blocked={result.Blocked}");
+                    scopedProgress.Report(new DiagnosticProgressEvent(
                         DiagnosticEventType.PresetFinished, "", PresetName: preset, Result: result));
                 }
                 else
                 {
-                    var (result, details) = await RunStandardTestsAsync(curlPath, standardTargets, options.TimeoutSeconds, preset, progress, ct);
+                    var (result, details) = await RunStandardTestsAsync(curlPath, standardTargets, options.TimeoutSeconds, preset, scopedProgress, ct);
                     allResults.Add((result, details));
-                    Log(progress, $"  -> Итог '{preset}': OK={result.Ok}, Fail={result.Fail}, Unsup={result.Unsup}, AvgPing={(result.AvgPingMs >= 0 ? $"{result.AvgPingMs} мс" : "н/д")}");
-                    progress.Report(new DiagnosticProgressEvent(
+                    string blockedPart = result.Blocked > 0 ? $", Blocked={result.Blocked}" : "";
+                    string pingPart = result.AvgPingMs >= 0 ? $"{result.AvgPingMs} мс" : "н/д";
+                    Log(scopedProgress, $"  -> Итог '{preset}': OK={result.Ok}, Fail={result.Fail}{blockedPart}, Unsup={result.Unsup}, AvgPing={pingPart}");
+                    scopedProgress.Report(new DiagnosticProgressEvent(
                         DiagnosticEventType.PresetFinished, "", PresetName: preset, Result: result));
                 }
 
                 try { if (!winws.HasExited) winws.Kill(true); } catch { }
             }
 
+            ct.ThrowIfCancellationRequested();
+
             reportPath = SaveReport(root, startedAt, options, originalIpset, ytWsMode,
                 options.TestType == "dpi" ? dpiTargets.Count : standardTargets.Count,
                 failedConfigs, allResults);
 
-            Log(progress, "");
-            Log(progress, "==============================================================");
-            Log(progress, "[DONE] Все проверки успешно завершены.");
+            Log(scopedProgress, "");
+            Log(scopedProgress, "==============================================================");
+            Log(scopedProgress, "[DONE] Все проверки успешно завершены.");
             if (!string.IsNullOrEmpty(reportPath))
             {
-                Log(progress, $"[REPORT] Отчет сохранен: {reportPath}");
+                Log(scopedProgress, $"[REPORT] Отчет сохранен: {reportPath}");
             }
-            Log(progress, "==============================================================");
+            Log(scopedProgress, "==============================================================");
 
-            progress.Report(new DiagnosticProgressEvent(
+            scopedProgress.Report(new DiagnosticProgressEvent(
                 DiagnosticEventType.AllDone, "Все тесты завершены", ReportPath: reportPath));
         }
         finally
         {
-            ZapretService.KillAllWinwsProcesses();
-            if (ipsetSwitched)
+            if (lockAcquired)
             {
-                Log(progress, "[INFO] Восстанавливаем исходный статус IPSet...");
-                RestoreIpset(listsDir);
-                TryDelete(ipsetFlagFile);
+                ZapretService.KillAllWinwsProcesses();
+                if (ipsetSwitched)
+                {
+                    Log(scopedProgress, "[INFO] Восстанавливаем исходный статус IPSet...");
+                    RestoreIpset(listsDir);
+                    TryDelete(ipsetFlagFile);
+                }
+                Interlocked.CompareExchange(ref _activeRunId, 0, runId);
+                ZapretService.IsDiagnosticsRunning = false;
+                RunGate.Release();
             }
         }
+    }
+
+    // ── HTTP Status Classification (#27) ───────────────────────────────────────
+
+    public static HttpCheckClassification ClassifyStandardHttpCheck(
+        int exitCode, string stdout, string stderr, string targetUrl)
+    {
+        if (DnsHijackRegex.IsMatch(stderr ?? ""))
+        {
+            return new HttpCheckClassification(HttpCheckOutcome.Fail, 0, "SSL", "SSL/DNS hijack");
+        }
+
+        // Only treat explicit unsupported protocol/option messages as UNSUP.
+        // Bare curl exit 35 or "schannel" also happens on DPI TCP resets and failed TLS handshakes.
+        if (UnsupportedRegex.IsMatch(stderr ?? ""))
+        {
+            return new HttpCheckClassification(HttpCheckOutcome.Unsupported, 0, "UNSUP", "Unsupported protocol/option");
+        }
+
+        string trimmedOut = (stdout ?? "").Trim();
+        var parts = trimmedOut.Split('\t', 2);
+        string codeText = parts[0].Trim();
+        string redirectUrl = parts.Length > 1 ? parts[1].Trim() : "";
+
+        bool parsedCode = int.TryParse(codeText, NumberStyles.Integer, CultureInfo.InvariantCulture, out int httpCode);
+        if (!parsedCode)
+            httpCode = 0;
+
+        if (exitCode != 0)
+        {
+            string label = httpCode >= 100 && httpCode <= 599 ? $"ERR({httpCode})" : "ERROR";
+            return new HttpCheckClassification(HttpCheckOutcome.Fail, httpCode, label, $"curl exit {exitCode}");
+        }
+
+        if (httpCode < 200 || httpCode >= 600)
+        {
+            return new HttpCheckClassification(HttpCheckOutcome.Fail, httpCode, $"ERR({httpCode:D3})", "Invalid or missing HTTP status");
+        }
+
+        if (httpCode == 451)
+        {
+            return new HttpCheckClassification(HttpCheckOutcome.Blocked, httpCode, "BLOCK(451)", "HTTP 451 Unavailable For Legal Reasons");
+        }
+
+        if (httpCode >= 400)
+        {
+            return new HttpCheckClassification(HttpCheckOutcome.Fail, httpCode, $"ERR({httpCode})", $"HTTP {httpCode}");
+        }
+
+        if (httpCode >= 300 && httpCode <= 399)
+        {
+            if (IsBlockStubRedirect(targetUrl, redirectUrl))
+            {
+                return new HttpCheckClassification(HttpCheckOutcome.Blocked, httpCode, $"BLOCK({httpCode})", $"Block/stub redirect to {redirectUrl}");
+            }
+            return new HttpCheckClassification(HttpCheckOutcome.Ok, httpCode, $"OK({httpCode})", $"HTTP {httpCode}");
+        }
+
+        return new HttpCheckClassification(HttpCheckOutcome.Ok, httpCode, $"OK({httpCode})", $"HTTP {httpCode}");
+    }
+
+    internal static bool IsBlockStubRedirect(string targetUrl, string redirectUrl)
+    {
+        if (string.IsNullOrWhiteSpace(redirectUrl))
+            return false;
+
+        if (!Uri.TryCreate(redirectUrl, UriKind.Absolute, out var redirUri))
+            return false;
+
+        Uri.TryCreate(targetUrl, UriKind.Absolute, out var targetUri);
+
+        bool targetIsLocal = targetUri != null && IsLoopbackOrPrivateHost(targetUri.Host);
+        if (!targetIsLocal && IsLoopbackOrPrivateHost(redirUri.Host))
+            return true;
+
+        bool targetMatchesBlock = targetUri != null && BlockStubPatternRegex.IsMatch(targetUri.AbsoluteUri);
+        if (!targetMatchesBlock && BlockStubPatternRegex.IsMatch(redirUri.AbsoluteUri))
+            return true;
+
+        if (targetUri != null &&
+            string.Equals(targetUri.Scheme, "https", StringComparison.OrdinalIgnoreCase) &&
+            string.Equals(redirUri.Scheme, "http", StringComparison.OrdinalIgnoreCase) &&
+            !ShareRegistrableDomain(targetUri.Host, redirUri.Host))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool IsLoopbackOrPrivateHost(string host)
+    {
+        if (string.IsNullOrWhiteSpace(host)) return false;
+        string h = host.Trim('[', ']');
+        if (h.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
+            h == "::1" || h == "0.0.0.0")
+        {
+            return true;
+        }
+
+        if (System.Net.IPAddress.TryParse(h, out var ip))
+        {
+            if (System.Net.IPAddress.IsLoopback(ip))
+                return true;
+
+            if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+            {
+                var bytes = ip.GetAddressBytes();
+                if (bytes[0] == 10) return true;
+                if (bytes[0] == 127) return true;
+                if (bytes[0] == 192 && bytes[1] == 168) return true;
+                if (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31) return true;
+                if (bytes[0] == 169 && bytes[1] == 254) return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static bool ShareRegistrableDomain(string hostA, string hostB)
+    {
+        static string Tail(string host)
+        {
+            var parts = host.TrimEnd('.').Split('.');
+            if (parts.Length < 2) return host.ToLowerInvariant();
+            return $"{parts[^2]}.{parts[^1]}".ToLowerInvariant();
+        }
+
+        return string.Equals(Tail(hostA), Tail(hostB), StringComparison.OrdinalIgnoreCase);
     }
 
     // ── Standard HTTP / TLS / Ping Suite (Flowseal v2.0.0) ─────────────────────
@@ -203,7 +410,7 @@ public static class DiagnosticEngine
         string curlPath, List<TargetConfig> targets, int timeoutSec, string presetName,
         IProgress<DiagnosticProgressEvent> progress, CancellationToken ct)
     {
-        int totalOk = 0, totalFail = 0, totalUnsup = 0;
+        int totalOk = 0, totalFail = 0, totalUnsup = 0, totalBlocked = 0;
         long totalPing = 0;
         int pingCount = 0;
         var lockObj = new object();
@@ -217,20 +424,24 @@ public static class DiagnosticEngine
             new { Label = "TLS1.3", Args = new[] { "--tlsv1.3", "--tls-max", "1.3" } }
         };
 
+        int expectedChecks = targets.Count(t => t.Url != null) * tests.Length;
+        int expectedPingCount = targets.Count(t => t.PingHost != null);
+
         int connectTimeoutSec = Math.Min(2, timeoutSec);
-        int maxNameLen = Math.Max(18, targets.Max(t => t.Name.Length));
+        int maxNameLen = targets.Count > 0 ? Math.Max(18, targets.Max(t => t.Name.Length)) : 18;
 
         var tasks = targets.Select(async target =>
         {
             ct.ThrowIfCancellationRequested();
 
-            int ok = 0, fail = 0, unsup = 0;
+            int ok = 0, fail = 0, unsup = 0, blocked = 0;
             long pingMs = -1;
-            var httpParts = new List<string>();
+            var httpParts = new string[tests.Length];
+            var partLock = new object();
 
             if (target.Url != null)
             {
-                var testTasks = tests.Select(async test =>
+                var testTasks = tests.Select(async (test, idx) =>
                 {
                     await sem.WaitAsync(ct);
                     try
@@ -244,45 +455,32 @@ public static class DiagnosticEngine
                             "-m", timeoutSec.ToString(CultureInfo.InvariantCulture),
                             "--connect-timeout", connectTimeoutSec.ToString(CultureInfo.InvariantCulture),
                             "-o", "NUL",
-                            "-w", "%{http_code}"
+                            "-w", "%{http_code}\t%{redirect_url}"
                         };
                         argsList.AddRange(test.Args);
                         argsList.Add(target.Url);
 
                         var (outStr, errStr, exit) = await RunCurlAsync(curlPath, argsList.ToArray(), ct);
+                        var classification = ClassifyStandardHttpCheck(exit, outStr, errStr, target.Url);
 
-                        bool dnsHijack = Regex.IsMatch(errStr,
-                            @"Could not resolve host|certificate|SSL certificate problem|self[- ]?signed|certificate verify failed|unable to get local issuer certificate",
-                            RegexOptions.IgnoreCase);
-
-                        // Only treat explicit unsupported protocol/option messages as UNSUP.
-                        // Bare curl exit 35 or "schannel" also happens on DPI TCP resets and failed TLS handshakes.
-                        bool unsupported = Regex.IsMatch(errStr,
-                            @"does not support|not supported|protocol\s+'?.+'?\s+not\s+supported|unsupported protocol|TLS.*not supported|Unrecognized option|Unknown option|unsupported option|unsupported feature",
-                            RegexOptions.IgnoreCase);
-
-                        lock (httpParts)
+                        lock (partLock)
                         {
-                            if (dnsHijack)
+                            switch (classification.Outcome)
                             {
-                                fail++;
-                                httpParts.Add($"{test.Label}:SSL  ");
+                                case HttpCheckOutcome.Ok:
+                                    ok++;
+                                    break;
+                                case HttpCheckOutcome.Unsupported:
+                                    unsup++;
+                                    break;
+                                case HttpCheckOutcome.Blocked:
+                                    blocked++;
+                                    break;
+                                default:
+                                    fail++;
+                                    break;
                             }
-                            else if (unsupported)
-                            {
-                                unsup++;
-                                httpParts.Add($"{test.Label}:UNSUP");
-                            }
-                            else if (exit == 0)
-                            {
-                                ok++;
-                                httpParts.Add($"{test.Label}:OK   ");
-                            }
-                            else
-                            {
-                                fail++;
-                                httpParts.Add($"{test.Label}:ERROR");
-                            }
+                            httpParts[idx] = $"{test.Label}:{classification.LabelSuffix}";
                         }
                     }
                     finally { sem.Release(); }
@@ -311,13 +509,24 @@ public static class DiagnosticEngine
                 totalOk += ok;
                 totalFail += fail;
                 totalUnsup += unsup;
+                totalBlocked += blocked;
                 if (pingMs >= 0) { totalPing += pingMs; pingCount++; }
             }
         }).ToList();
 
         await Task.WhenAll(tasks);
         long avgPing = pingCount > 0 ? totalPing / pingCount : -1;
-        return (new PresetResult(presetName, totalOk, totalFail, totalUnsup, 0, avgPing, IsDpi: false), detailLines);
+        return (new PresetResult(
+            presetName,
+            totalOk,
+            totalFail,
+            totalUnsup,
+            totalBlocked,
+            avgPing,
+            IsDpi: false,
+            ExpectedChecks: expectedChecks,
+            PingMeasuredCount: pingCount,
+            ExpectedPingCount: expectedPingCount), detailLines);
     }
 
     // ── DPI TCP 16-20KB Suite (hyperion-cs/dpi-checkers suite.v2.json) ─────────
@@ -439,9 +648,9 @@ public static class DiagnosticEngine
                         var (outStr, errStr, exit) = await RunCurlAsync(curlPath, argsList.ToArray(), ct);
                         ParseDpiOutput(outStr, errStr, exit, out string code, out long upBytes, out long downBytes, out double time);
 
-                        bool unsupported = code == "UNSUP" || Regex.IsMatch(errStr,
-                            @"not supported|does not support|protocol\s+'.+'\s+not\s+supported|unsupported protocol|TLS.*not supported|Unrecognized option|Unknown option|unsupported option|unsupported feature",
-                            RegexOptions.IgnoreCase);
+                        bool unsupported = code == "UNSUP" || UnsupportedRegex.IsMatch(errStr ?? "");
+                        bool hasHttpCode = int.TryParse(code, NumberStyles.Integer, CultureInfo.InvariantCulture, out int dpiHttpCode)
+                                           && dpiHttpCode >= 100 && dpiHttpCode <= 599;
 
                         string status;
                         if (upBytes > 0 && downBytes == 0 && time >= timeoutSec && exit != 0)
@@ -456,17 +665,29 @@ public static class DiagnosticEngine
                             unsup++;
                             httpParts.Add($"{test.Label}:UNSUP");
                         }
-                        else if (exit != 0 || code == "ERR" || code == "NA")
+                        else if (exit != 0 || code == "ERR" || code == "NA" || !hasHttpCode)
                         {
                             status = "FAIL";
                             fail++;
                             httpParts.Add($"{test.Label}:FAIL");
                         }
+                        else if (dpiHttpCode == 451)
+                        {
+                            status = "LIKELY_BLOCKED";
+                            blockedCount++;
+                            httpParts.Add($"{test.Label}:BLOCKED");
+                        }
+                        else if (dpiHttpCode >= 500)
+                        {
+                            status = "FAIL";
+                            fail++;
+                            httpParts.Add($"{test.Label}:FAIL({dpiHttpCode})");
+                        }
                         else
                         {
                             status = "OK";
                             ok++;
-                            httpParts.Add($"{test.Label}:OK");
+                            httpParts.Add($"{test.Label}:OK({dpiHttpCode})");
                         }
 
                         double upKb = Math.Round(upBytes / 1024.0, 1);
@@ -496,7 +717,18 @@ public static class DiagnosticEngine
             TryDelete(payloadFile);
         }
 
-        return (new PresetResult(presetName, totalOk, totalFail, totalUnsup, totalBlocked, -1, IsDpi: true), detailLines);
+        int expectedChecks = targets.Count * tests.Length;
+        return (new PresetResult(
+            presetName,
+            totalOk,
+            totalFail,
+            totalUnsup,
+            totalBlocked,
+            -1,
+            IsDpi: true,
+            ExpectedChecks: expectedChecks,
+            PingMeasuredCount: 0,
+            ExpectedPingCount: 0), detailLines);
     }
 
     private static void ParseDpiOutput(string text, string errorText, int exit, out string code, out long upBytes, out long downBytes, out double time)
@@ -575,11 +807,21 @@ public static class DiagnosticEngine
 
     private static async Task<long> MeasurePingAsync(string host, int timeoutMs, CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         try
         {
             using var ping = new Ping();
+            using var reg = ct.Register(() =>
+            {
+                try { ping.SendAsyncCancel(); } catch { }
+            });
             var reply = await ping.SendPingAsync(host, timeoutMs);
+            ct.ThrowIfCancellationRequested();
             return reply.Status == IPStatus.Success ? reply.RoundtripTime : -1;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch
         {
@@ -743,27 +985,26 @@ public static class DiagnosticEngine
                 lines.Add("");
             }
 
-            lines.Add("=== ANALYTICS ===");
-            foreach (var (res, _) in allResults)
+            lines.Add("=== ANALYTICS (RANKED) ===");
+            var rankedScores = DiagnosticStrategyEvaluator.Rank(
+                allResults.Select(x => DiagnosticPresetScore.FromPresetResult(x.Result)));
+
+            int rank = 0;
+            foreach (var s in rankedScores)
             {
-                if (!res.IsDpi)
-                {
-                    lines.Add($"{res.PresetName,-36} : HTTP OK: {res.Ok,3}, ERR: {res.Fail,3}, UNSUP: {res.Unsup,3}, AvgPing: {(res.AvgPingMs >= 0 ? $"{res.AvgPingMs} ms" : "n/a")}");
-                }
-                else
-                {
-                    lines.Add($"{res.PresetName,-36} : OK: {res.Ok,3}, FAIL: {res.Fail,3}, UNSUP: {res.Unsup,3}, BLOCKED: {res.Blocked,3}");
-                }
+                rank++;
+                string pingStr = s.AvgPingMs >= 0 ? $"{s.AvgPingMs} ms" : "n/a";
+                lines.Add(
+                    $"#{rank,2} {s.PresetName,-36} : Score: {s.CompositeScore,5:F1}/100 | " +
+                    $"Success: {s.SuccessRate,5:F1}% ({s.SuccessCount}/{s.EvaluatedChecks}) | " +
+                    $"Coverage: {s.ExecutedChecks}/{s.EffectiveExpectedChecks} ({s.CompletenessRate,3:F0}%) | " +
+                    $"OK: {s.SuccessCount,3}, FAIL: {s.FailCount,3}, BLOCKED: {s.BlockedCount,3}, UNSUP: {s.UnsupCount,3}, AvgPing: {pingStr}");
             }
 
-            var best = allResults
-                .Select(x => x.Result)
-                .OrderByDescending(r => r.Ok)
-                .ThenBy(r => r.Fail + r.Blocked)
-                .ThenBy(r => r.AvgPingMs >= 0 ? r.AvgPingMs : long.MaxValue)
-                .FirstOrDefault();
-
-            lines.Add($"Best strategy: {best?.PresetName ?? "none"}");
+            var best = DiagnosticStrategyEvaluator.SelectBest(rankedScores);
+            lines.Add(best != null
+                ? $"Best strategy: {best.PresetName} (Score: {best.CompositeScore:F1}/100, Success: {best.SuccessRate:F1}% ({best.SuccessCount}/{best.EvaluatedChecks}), AvgPing: {(best.AvgPingMs >= 0 ? $"{best.AvgPingMs} ms" : "n/a")})"
+                : "Best strategy: none");
 
             File.WriteAllLines(reportFile, lines, Encoding.UTF8);
             return reportFile;

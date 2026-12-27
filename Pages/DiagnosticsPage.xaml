@@ -248,6 +248,11 @@
                     <StackPanel Spacing="10">
                         <TextBlock Text="ОПТИМАЛЬНАЯ СТРАТЕГИЯ" Style="{StaticResource SectionEyebrowStyle}" />
                         <TextBlock x:Name="BestStrategyTextBlock" Text="Не определена" FontWeight="SemiBold" Style="{StaticResource MirrlyTextLargeStyle}" />
+                        <TextBlock x:Name="BestStrategyDetailsTextBlock"
+                                   Text=""
+                                   Style="{StaticResource MirrlyTextSmallStyle}"
+                                   TextWrapping="Wrap"
+                                   Visibility="Collapsed" />
 
                         <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
                             <Button Grid.Column="0" x:Name="ApplyBestNowButton" Click="ApplyBestNowButton_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource PremiumAccentButtonStyle}" HorizontalAlignment="Stretch" Height="34">

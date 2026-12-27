@@ -34,6 +34,9 @@ public class StrategyScoreItem : INotifyPropertyChanged
     private string _rankGlyph = "";
     private double _successPercent;
 
+    public long AvgPingMs { get; set; } = -1;
+    public DiagnosticPresetScore Score { get; set; } = new();
+
     public string ConfigName { get => _configName; set { _configName = value; OnPropertyChanged(); } }
     public string Details { get => _details; set { _details = value; OnPropertyChanged(); } }
     public string ScoreText { get => _scoreText; set { _scoreText = value; OnPropertyChanged(); } }
@@ -68,6 +71,12 @@ public class SystemCheckDisplayItem
 public sealed partial class DiagnosticsPage : Page
 {
     private CancellationTokenSource? _diagnosticCts;
+    private Task? _activeDiagnosticTask;
+    private long _currentRunId = 0;
+    private static long _uiRunCounter = 0;
+    private long _logEpoch = 0;
+    private bool _isTransitioning = false;
+    private bool _stopRequested = false;
     private readonly ObservableCollection<StrategyScoreItem> _strategyScores = new();
     private readonly ObservableCollection<SystemCheckDisplayItem> _systemChecks = new();
     private string _bestPresetFound = "";
@@ -364,8 +373,11 @@ public sealed partial class DiagnosticsPage : Page
 
     private async void PlayButton_Click(object sender, RoutedEventArgs e)
     {
-        if (ZapretService.IsDiagnosticsRunning) return;
+        if (_isTransitioning || _activeDiagnosticTask != null || ZapretService.IsDiagnosticsRunning || DiagnosticEngine.IsRunActive)
+            return;
 
+        _isTransitioning = true;
+        bool started = false;
         PlayButton.IsEnabled = false;
         PlayProgressRing.IsActive = true;
         PlayProgressRing.Visibility = Visibility.Visible;
@@ -406,7 +418,7 @@ public sealed partial class DiagnosticsPage : Page
             if (ZapretService.IsRunning)
                 await Task.Run(() => ZapretService.StopBypass());
 
-            StartDiagnostics();
+            started = StartDiagnostics();
         }
         catch (Exception ex)
         {
@@ -415,10 +427,27 @@ public sealed partial class DiagnosticsPage : Page
             PlayProgressRing.IsActive = false;
             PlayProgressRing.Visibility = Visibility.Collapsed;
         }
+        finally
+        {
+            _isTransitioning = false;
+            if (!started && _activeDiagnosticTask == null)
+            {
+                PlayButton.IsEnabled = true;
+                PlayProgressRing.IsActive = false;
+                PlayProgressRing.Visibility = Visibility.Collapsed;
+            }
+        }
     }
 
-    private void StartDiagnostics()
+    private bool StartDiagnostics()
     {
+        if (_activeDiagnosticTask != null || DiagnosticEngine.IsRunActive)
+            return false;
+
+        long runId = Interlocked.Increment(ref _uiRunCounter);
+        Volatile.Write(ref _currentRunId, runId);
+        _stopRequested = false;
+
         ZapretService.IsDiagnosticsRunning = true;
         UpdateActiveEnvBadge();
 
@@ -436,11 +465,15 @@ public sealed partial class DiagnosticsPage : Page
 
         _strategyScores.Clear();
         BestStrategyCard.Visibility = Visibility.Collapsed;
+        BestStrategyDetailsTextBlock.Visibility = Visibility.Collapsed;
+        BestStrategyDetailsTextBlock.Text = "";
         _bestPresetFound = "";
         lock (_logBuffer)
         {
+            _logEpoch = runId;
             _logBuffer.Clear();
             _pendingLogLines.Clear();
+            _isLogFlushScheduled = false;
         }
         ConsoleLogRichTextBlock.Blocks.Clear();
 
@@ -453,12 +486,12 @@ public sealed partial class DiagnosticsPage : Page
             ? _selectedPresets.ToList()
             : _allPresets.ToList();
 
-        _diagnosticCts?.Cancel();
-        _diagnosticCts = new CancellationTokenSource();
+        var cts = new CancellationTokenSource();
+        _diagnosticCts = cts;
 
         _diagStartTime = DateTime.Now;
         _totalDiagPresets = presetsToRun.Count;
-        _completedDiagPresets = 0;
+        Volatile.Write(ref _completedDiagPresets, 0);
         _realtimeEtaTimer.Start();
 
         StatusStripTextBlock.Text = LocalizationService.T($"Тест 1 из {_totalDiagPresets}", $"Test 1 of {_totalDiagPresets}");
@@ -466,6 +499,7 @@ public sealed partial class DiagnosticsPage : Page
         var gf = PresetManager.GetGameFilterConfig();
         var options = new DiagnosticOptions
         {
+            RunId = runId,
             Presets = presetsToRun,
             TimeoutSeconds = timeoutSec,
             TestType = testType,
@@ -474,17 +508,66 @@ public sealed partial class DiagnosticsPage : Page
             CustomDpiHost = CustomDpiHostTextBox.Text.Trim()
         };
 
-        var engineProgress = new Progress<DiagnosticProgressEvent>(OnDiagnosticProgress);
-        _ = Task.Run(() => DiagnosticEngine.RunAsync(options, engineProgress, _diagnosticCts.Token));
+        _activeDiagnosticTask = RunDiagnosticSessionAsync(runId, options, cts);
+        return true;
     }
 
-    private void AddStrategyScore(string config, int ok, int fail, int unsup, int blocked, bool isDpi)
+    private async Task RunDiagnosticSessionAsync(long runId, DiagnosticOptions options, CancellationTokenSource cts)
     {
-        DispatcherQueue.TryEnqueue(() =>
+        bool wasCancelled = false;
+        string? errorMessage = null;
+        var engineProgress = new Progress<DiagnosticProgressEvent>(evt => OnDiagnosticProgress(runId, evt));
+
+        try
         {
+            await Task.Run(() => DiagnosticEngine.RunAsync(options, engineProgress, cts.Token));
+        }
+        catch (OperationCanceledException)
+        {
+            wasCancelled = true;
+        }
+        catch (Exception ex)
+        {
+            errorMessage = ex.Message;
+            if (runId == Volatile.Read(ref _currentRunId))
+            {
+                AppendToConsole($"[ERROR] Ошибка диагностики: {ex.Message}", isError: true);
+            }
+        }
+        finally
+        {
+            cts.Dispose();
+
+            void CompleteOnUi()
+            {
+                if (runId != Volatile.Read(ref _currentRunId))
+                    return;
+
+                _activeDiagnosticTask = null;
+                _diagnosticCts = null;
+                FinalizeDiagnosticResultsAndUi(runId, wasCancelled || _stopRequested, errorMessage);
+                UpdateActiveEnvBadge();
+            }
+
+            if (DispatcherQueue.HasThreadAccess)
+                CompleteOnUi();
+            else
+                DispatcherQueue.TryEnqueue(CompleteOnUi);
+        }
+    }
+
+    private void AddStrategyScore(PresetResult result, long runId)
+    {
+        void ApplyOnUi()
+        {
+            if (runId != Volatile.Read(ref _currentRunId))
+                return;
+
+            var score = DiagnosticPresetScore.FromPresetResult(result, ensureBatSuffix: true);
+
             for (int i = 0; i < _strategyScores.Count; i++)
             {
-                if (_strategyScores[i].ConfigName.Equals(config, StringComparison.OrdinalIgnoreCase))
+                if (_strategyScores[i].ConfigName.Equals(score.PresetName, StringComparison.OrdinalIgnoreCase))
                 {
                     _strategyScores.RemoveAt(i);
                     break;
@@ -493,35 +576,48 @@ public sealed partial class DiagnosticsPage : Page
 
             var item = new StrategyScoreItem
             {
-                ConfigName = config,
-                OkCount = ok,
-                FailCount = fail,
-                UnsupCount = unsup,
-                BlockedCount = blocked
+                ConfigName = score.PresetName,
+                Score = score,
+                AvgPingMs = score.AvgPingMs,
+                OkCount = score.SuccessCount,
+                FailCount = score.FailCount,
+                UnsupCount = score.UnsupCount,
+                BlockedCount = score.BlockedCount,
+                SuccessPercent = score.SuccessRate
             };
 
-            int total = ok + fail + blocked;
-            double ratio = total > 0 ? (double)ok / total : 0;
-            item.SuccessPercent = ratio * 100.0;
+            if (score.IsDpi)
+            {
+                item.Details = $"OK: {score.SuccessCount}  •  Fail: {score.FailCount}  •  Block: {score.BlockedCount}  •  Unsup: {score.UnsupCount}";
+            }
+            else if (score.BlockedCount > 0)
+            {
+                item.Details = LocalizationService.T(
+                    $"OK: {score.SuccessCount}  •  Ошибки: {score.FailCount}  •  Блок: {score.BlockedCount}  •  Пинг: {score.PingText}",
+                    $"OK: {score.SuccessCount}  •  Fail: {score.FailCount}  •  Block: {score.BlockedCount}  •  Ping: {score.PingText}");
+            }
+            else
+            {
+                item.Details = LocalizationService.T(
+                    $"OK: {score.SuccessCount}  •  Ошибки: {score.FailCount}  •  Неподд.: {score.UnsupCount}  •  Пинг: {score.PingText}",
+                    $"OK: {score.SuccessCount}  •  Fail: {score.FailCount}  •  Unsup: {score.UnsupCount}  •  Ping: {score.PingText}");
+            }
 
-            item.Details = isDpi
-                ? $"OK: {ok}  •  Fail: {fail}  •  Block: {blocked}"
-                : LocalizationService.T($"OK: {ok}  •  Ошибки: {fail}  •  Неподд.: {unsup}", $"OK: {ok}  •  Fail: {fail}  •  Unsup: {unsup}");
-            item.ScoreText = $"{ok} OK";
+            item.ScoreText = LocalizationService.T(
+                $"{score.CompositeScore:F0} б.",
+                $"{score.CompositeScore:F0} pts");
 
-            item.BadgeBackground = ok > 0 && fail == 0 && blocked == 0
-                ? ThemeTokens.GetBrush("StatusSuccessBrush")
-                : ratio >= 0.65 ? ThemeTokens.GetBrush("StatusSuccessBrush")
-                : ratio >= 0.30 ? ThemeTokens.GetBrush("StatusWarningBrush")
+            item.BadgeBackground = score.SuccessCount == 0
+                ? ThemeTokens.GetBrush("StatusDangerBrush")
+                : score.SuccessRate >= 65.0 ? ThemeTokens.GetBrush("StatusSuccessBrush")
+                : score.SuccessRate >= 30.0 ? ThemeTokens.GetBrush("StatusWarningBrush")
                 : ThemeTokens.GetBrush("StatusDangerBrush");
             item.BadgeForeground = ThemeTokens.GetBrush("PrimaryCtaForegroundBrush");
 
             _strategyScores.Add(item);
 
-            var sorted = _strategyScores
-                .OrderByDescending(s => s.OkCount)
-                .ThenBy(s => s.FailCount + s.BlockedCount)
-                .ToList();
+            var sorted = _strategyScores.ToList();
+            sorted.Sort((a, b) => DiagnosticStrategyEvaluator.Compare(a.Score, b.Score));
 
             var accentBrush = ThemeTokens.GetBrush("BrandAccentBrush");
             var secondaryBrush = ThemeTokens.GetBrush("TextSecondaryBrush");
@@ -538,13 +634,23 @@ public sealed partial class DiagnosticsPage : Page
                 if (oldIndex != i)
                     _strategyScores.Move(oldIndex, i);
             }
-        });
+        }
+
+        if (DispatcherQueue.HasThreadAccess)
+            ApplyOnUi();
+        else
+            DispatcherQueue.TryEnqueue(ApplyOnUi);
     }
 
-    private void AppendToConsole(string text, bool isError = false)
+    private void AppendToConsole(string text, bool isError = false, long? expectedEpoch = null)
     {
+        long scheduledEpoch;
         lock (_logBuffer)
         {
+            if (expectedEpoch.HasValue && expectedEpoch.Value != _logEpoch)
+                return;
+
+            scheduledEpoch = _logEpoch;
             _logBuffer.AppendLine(text);
             if (_logBuffer.Length > 150000)
                 _logBuffer.Remove(0, 50000);
@@ -557,20 +663,23 @@ public sealed partial class DiagnosticsPage : Page
         var elapsed = (DateTime.UtcNow - _lastLogFlush).TotalMilliseconds;
         if (elapsed >= 100)
         {
-            DispatcherQueue.TryEnqueue(FlushLogToUI);
+            DispatcherQueue.TryEnqueue(() => FlushLogToUI(scheduledEpoch));
         }
         else
         {
             int delayMs = Math.Max(10, (int)(100 - elapsed));
-            Task.Delay(delayMs).ContinueWith(_ => DispatcherQueue.TryEnqueue(FlushLogToUI));
+            Task.Delay(delayMs).ContinueWith(_ => DispatcherQueue.TryEnqueue(() => FlushLogToUI(scheduledEpoch)));
         }
     }
 
-    private void FlushLogToUI()
+    private void FlushLogToUI(long expectedEpoch)
     {
         List<(string Text, bool IsError)> linesToRender;
         lock (_logBuffer)
         {
+            if (expectedEpoch != _logEpoch)
+                return;
+
             _isLogFlushScheduled = false;
             linesToRender = new List<(string Text, bool IsError)>(_pendingLogLines);
             _pendingLogLines.Clear();
@@ -605,6 +714,8 @@ public sealed partial class DiagnosticsPage : Page
                         part.Contains("FAIL", StringComparison.OrdinalIgnoreCase) ||
                         part.Contains(":SSL", StringComparison.OrdinalIgnoreCase) ||
                         part.Contains(":ERROR", StringComparison.OrdinalIgnoreCase) ||
+                        part.Contains(":ERR(", StringComparison.OrdinalIgnoreCase) ||
+                        part.Contains(":BLOCK(", StringComparison.OrdinalIgnoreCase) ||
                         part.Contains("BLOCKED", StringComparison.OrdinalIgnoreCase);
 
                     bool isWarningLine = part.Contains("[WARN]", StringComparison.OrdinalIgnoreCase) ||
@@ -664,82 +775,96 @@ public sealed partial class DiagnosticsPage : Page
         });
     }
 
-    private void StopDiagnosticsProcess()
+    private void FinalizeDiagnosticResultsAndUi(long runId, bool wasCancelled, string? errorMessage)
     {
-        _diagnosticCts?.Cancel();
-        ZapretService.KillAllWinwsProcesses();
+        if (runId != Volatile.Read(ref _currentRunId))
+            return;
 
         if (_strategyScores.Count > 0)
         {
-            var scores = _strategyScores.Select(s => new DiagnosticPresetScore
-            {
-                PresetName = s.ConfigName.EndsWith(".bat", StringComparison.OrdinalIgnoreCase) ? s.ConfigName : s.ConfigName + ".bat",
-                SuccessCount = s.OkCount,
-                TotalCount = s.OkCount + s.FailCount + s.BlockedCount,
-                AvgPingMs = s.OkCount > 0 ? 45 : -1
-            }).ToList();
+            var scores = _strategyScores.Select(s => s.Score).ToList();
             DiagnosticResultManager.SaveResults(scores);
+
+            var winner = DiagnosticStrategyEvaluator.SelectBest(DiagnosticResultManager.AllRankedPresets);
+            if (winner != null)
+            {
+                _bestPresetFound = winner.PresetName;
+                BestStrategyTextBlock.Text = winner.PresetName;
+                BestStrategyDetailsTextBlock.Text = winner.SummaryText;
+                BestStrategyDetailsTextBlock.Visibility = Visibility.Visible;
+                BestStrategyCard.Visibility = Visibility.Visible;
+            }
         }
 
-        ResetUIState(LocalizationService.T("Диагностика остановлена", "Diagnostics stopped"));
+        int tested = Volatile.Read(ref _completedDiagPresets);
+        if (wasCancelled)
+        {
+            ResetUIState(LocalizationService.T("Диагностика остановлена пользователем", "Diagnostics stopped by user"));
+        }
+        else if (!string.IsNullOrEmpty(errorMessage))
+        {
+            ResetUIState(LocalizationService.T($"Ошибка: {errorMessage}", $"Error: {errorMessage}"));
+        }
+        else
+        {
+            var totalElapsed = DateTime.Now - _diagStartTime;
+            ResetUIState(LocalizationService.T(
+                $"Завершено за {totalElapsed:mm\\:ss}  •  Проверено: {tested}",
+                $"Finished in {totalElapsed:mm\\:ss}  •  Tested: {tested}"));
+        }
     }
 
-    private void OnDiagnosticProgress(DiagnosticProgressEvent evt)
+    private async Task StopDiagnosticsAsync()
     {
+        if (_activeDiagnosticTask == null && _diagnosticCts == null)
+            return;
+
+        _stopRequested = true;
+        StopButton.IsEnabled = false;
+        PlayButton.IsEnabled = false;
+        StatusProgressRing.IsActive = true;
+        StatusStripTextBlock.Text = LocalizationService.T("Остановка диагностики и очистка...", "Stopping diagnostics and cleaning up...");
+
+        _diagnosticCts?.Cancel();
+        await Task.Run(() => ZapretService.KillAllWinwsProcesses());
+
+        var taskToWait = _activeDiagnosticTask;
+        if (taskToWait != null)
+        {
+            try { await taskToWait; } catch { }
+        }
+    }
+
+    private void OnDiagnosticProgress(long expectedRunId, DiagnosticProgressEvent evt)
+    {
+        if (expectedRunId != Volatile.Read(ref _currentRunId))
+            return;
+        if (evt.RunId > 0 && evt.RunId != expectedRunId)
+            return;
+
         if (!string.IsNullOrEmpty(evt.Message) && evt.Message != "done")
-            AppendToConsole(evt.Message, evt.IsError);
+            AppendToConsole(evt.Message, evt.IsError, expectedEpoch: expectedRunId);
 
         if (evt.Type == DiagnosticEventType.PresetFinished && evt.Result != null)
         {
-            var r = evt.Result;
-            AddStrategyScore(r.PresetName, r.Ok, r.Fail, r.Unsup, r.Blocked, r.IsDpi);
-            _completedDiagPresets++;
-        }
-
-        if (evt.Type == DiagnosticEventType.AllDone && ZapretService.IsDiagnosticsRunning)
-        {
-            DispatcherQueue.TryEnqueue(() =>
-            {
-                if (_strategyScores.Count > 0)
-                {
-                    var scores = _strategyScores.Select(s => new DiagnosticPresetScore
-                    {
-                        PresetName = s.ConfigName.EndsWith(".bat", StringComparison.OrdinalIgnoreCase) ? s.ConfigName : s.ConfigName + ".bat",
-                        SuccessCount = s.OkCount,
-                        TotalCount = s.OkCount + s.FailCount + s.BlockedCount,
-                        AvgPingMs = s.OkCount > 0 ? 45 : -1
-                    }).ToList();
-                    DiagnosticResultManager.SaveResults(scores);
-
-                    var winner = DiagnosticResultManager.BestPresets.FirstOrDefault(p => p.IsWinner);
-                    if (winner != null)
-                    {
-                        _bestPresetFound = winner.PresetName;
-                        BestStrategyTextBlock.Text = winner.PresetName;
-                        BestStrategyCard.Visibility = Visibility.Visible;
-                    }
-                }
-            });
-
-            var totalElapsed = DateTime.Now - _diagStartTime;
-            ResetUIState(LocalizationService.T(
-                $"Завершено за {totalElapsed:mm\\:ss}  •  Проверено: {_completedDiagPresets}",
-                $"Finished in {totalElapsed:mm\\:ss}  •  Tested: {_completedDiagPresets}"));
+            AddStrategyScore(evt.Result, expectedRunId);
+            Interlocked.Increment(ref _completedDiagPresets);
         }
     }
 
     private void RealtimeEtaTimer_Tick(object? sender, object e)
     {
-        if (!ZapretService.IsDiagnosticsRunning || _diagStartTime == DateTime.MinValue)
+        if (!ZapretService.IsDiagnosticsRunning || _diagStartTime == DateTime.MinValue || _stopRequested)
             return;
 
+        int completed = Volatile.Read(ref _completedDiagPresets);
         var elapsed = DateTime.Now - _diagStartTime;
-        double avgSecPerPreset = _completedDiagPresets > 0 ? elapsed.TotalSeconds / _completedDiagPresets : 2.5;
-        int remainingPresets = Math.Max(0, _totalDiagPresets - _completedDiagPresets);
+        double avgSecPerPreset = completed > 0 ? elapsed.TotalSeconds / completed : 2.5;
+        int remainingPresets = Math.Max(0, _totalDiagPresets - completed);
         int etaSec = (int)Math.Max(0, Math.Ceiling(remainingPresets * avgSecPerPreset));
 
         string etaStr = remainingPresets > 0 ? $"  •  ~{etaSec} {LocalizationService.T("сек", "s")}" : "";
-        int currentNumber = Math.Min(_totalDiagPresets, _completedDiagPresets + 1);
+        int currentNumber = Math.Min(_totalDiagPresets, completed + 1);
 
         if (StatusStripTextBlock != null)
             StatusStripTextBlock.Text = LocalizationService.T(
@@ -747,10 +872,9 @@ public sealed partial class DiagnosticsPage : Page
                 $"Test {currentNumber} of {_totalDiagPresets}{etaStr} ({elapsed:mm\\:ss})");
     }
 
-    private void StopButton_Click(object sender, RoutedEventArgs e)
+    private async void StopButton_Click(object sender, RoutedEventArgs e)
     {
-        StopDiagnosticsProcess();
-        ResetUIState(LocalizationService.T("Диагностика остановлена пользователем", "Diagnostics stopped by user"));
+        await StopDiagnosticsAsync();
     }
 
     private void OpenReportsFolderButton_Click(object sender, RoutedEventArgs e)

@@ -490,7 +490,7 @@ public partial class DashboardViewModel : ObservableObject
         string isp = !IspService.IsUnknownIsp(IspService.CachedIspName)
             ? LocalizationService.T($"  •  Провайдер: {IspService.CachedIspName}", $"  •  ISP: {IspService.CachedIspName}")
             : "";
-        WinnerStatsText = $"{winner.SuccessText}{isp}";
+        WinnerStatsText = $"{winner.SummaryText}{isp}";
 
         SelectAndApplyPreset(winner.PresetName);
 
