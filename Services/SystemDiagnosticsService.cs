@@ -757,17 +757,45 @@ public static class SystemDiagnosticsService
                     : LocalizationService.T("Конфликтующие службы VPN не найдены.", "No conflicting VPN services found.")));
             logs.Add(vpnServices.Count > 0 ? $"[WARN] VPN services: {string.Join(", ", vpnServices)}" : "[PASS] VPN services check passed.");
 
-            // 14. Secure DNS (DoH in Windows Dnscache)
-            bool dohEnabled = CheckWindowsDohEnabled();
-            checks.Add(new SystemCheckItem(
-                "secure_dns",
-                LocalizationService.T("Шифрованный DNS (DoH в Windows)", "Encrypted DNS (Windows DoH)"),
-                dohEnabled ? SystemCheckStatus.Pass : SystemCheckStatus.Warn,
-                dohEnabled ? LocalizationService.T("Настроен", "Enabled") : LocalizationService.T("Не настроен", "Not set"),
-                dohEnabled
-                    ? LocalizationService.T("Шифрование DNS (DoH) настроено в параметрах Windows.", "DNS over HTTPS (DoH) is configured in Windows settings.")
-                    : LocalizationService.T("DoH в Windows не настроен — включите безопасный DNS в браузере или кнопкой «Включить DoH» справа.", "Windows DoH is not configured — enable secure DNS in your browser or via \"Enable DoH\" on the right.")));
-            logs.Add(dohEnabled ? "[PASS] Windows DoH configured." : "[WARN] Windows DoH not detected.");
+            // 14. Secure DNS (per-adapter DoH verification)
+            var dnsAdapter = DnsProbeService.InspectSelectedOrPrimaryAdapter();
+            if (dnsAdapter == null)
+            {
+                checks.Add(new SystemCheckItem(
+                    "secure_dns",
+                    LocalizationService.T("Шифрованный DNS (DoH в Windows)", "Encrypted DNS (Windows DoH)"),
+                    SystemCheckStatus.Warn,
+                    LocalizationService.T("Адаптер не найден", "No adapter"),
+                    LocalizationService.T(
+                        "Активный физический сетевой адаптер не обнаружен. Выберите адаптер в разделе «Настройки -> DNS и DoH».",
+                        "No active physical network adapter found. Select an adapter in Settings -> DNS & DoH.")));
+                logs.Add("[WARN] Windows DoH check: no active physical adapter found.");
+            }
+            else
+            {
+                var dohStatus = dnsAdapter.DohStatus;
+                SystemCheckStatus dohCheckStatus = dohStatus.State == AdapterDohVerificationState.Active
+                    ? SystemCheckStatus.Pass
+                    : SystemCheckStatus.Warn;
+                string dohSummary = dohStatus.State switch
+                {
+                    AdapterDohVerificationState.Active => LocalizationService.T("Активен", "Active"),
+                    AdapterDohVerificationState.Partial => LocalizationService.T("Частично", "Partial"),
+                    _ => LocalizationService.T("Не настроен", "Not set")
+                };
+                string dohDetail = LocalizationService.T(
+                    $"Адаптер «{dnsAdapter.Name}» • IPv4: {dnsAdapter.FormatIpv4Summary()} • {dohStatus.Summary}",
+                    $"Adapter \"{dnsAdapter.Name}\" • IPv4: {dnsAdapter.FormatIpv4Summary()} • {dohStatus.Summary}");
+                checks.Add(new SystemCheckItem(
+                    "secure_dns",
+                    LocalizationService.T("Шифрованный DNS (DoH в Windows)", "Encrypted DNS (Windows DoH)"),
+                    dohCheckStatus,
+                    dohSummary,
+                    dohDetail));
+                logs.Add(dohCheckStatus == SystemCheckStatus.Pass
+                    ? $"[PASS] Windows DoH verified on '{dnsAdapter.Name}' ({dnsAdapter.InterfaceGuid}): {dohStatus.Summary}"
+                    : $"[WARN] Windows DoH on '{dnsAdapter.Name}' ({dnsAdapter.InterfaceGuid}): {dohStatus.Summary}");
+            }
 
             // 14b. Live DNS hijacking / NXDOMAIN spoofing probe (UDP/53 -> NSDI + TCP/53 + DoH reachability)
             try
@@ -1078,47 +1106,8 @@ public static class SystemDiagnosticsService
         return ZapretService.AreTcpTimestampsEnabled();
     }
 
-    public static bool CheckWindowsDohEnabled()
+    public static bool CheckWindowsDohEnabled(string? interfaceGuid = null)
     {
-        try
-        {
-            using var rootKey = Registry.LocalMachine.OpenSubKey(@"System\CurrentControlSet\Services\Dnscache\InterfaceSpecificParameters");
-            if (rootKey == null) return false;
-            return HasDohFlagsRecursive(rootKey, maxDepth: 8);
-        }
-        catch { }
-        return false;
-    }
-
-    private static bool HasDohFlagsRecursive(RegistryKey key, int maxDepth)
-    {
-        if (maxDepth < 0) return false;
-
-        try
-        {
-            var val = key.GetValue("DohFlags");
-            if (val != null && Convert.ToInt64(val) > 0)
-                return true;
-        }
-        catch { }
-
-        if (maxDepth == 0) return false;
-
-        string[] subkeys;
-        try { subkeys = key.GetSubKeyNames(); }
-        catch { return false; }
-
-        foreach (var subkeyName in subkeys)
-        {
-            try
-            {
-                using var subkey = key.OpenSubKey(subkeyName);
-                if (subkey != null && HasDohFlagsRecursive(subkey, maxDepth - 1))
-                    return true;
-            }
-            catch { }
-        }
-
-        return false;
+        return DnsProbeService.CheckAdapterDohEnabled(interfaceGuid);
     }
 }

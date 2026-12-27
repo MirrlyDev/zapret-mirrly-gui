@@ -32,6 +32,10 @@ public sealed partial class SettingsPage : Page
     private bool _isFirstLoad = true;
     private string? _downloadedHostsContent = null;
     private (bool UpdateAvailable, bool IsError, string CurrentVersion, string LatestVersion, string DownloadUrl, string StatusText)? _lastCoreUpdateResult;
+    private List<DnsAdapterSnapshot> _dnsAdapters = new();
+    private bool _isLoadingDns = false;
+    private bool _isDnsOperationRunning = false;
+    private WindowsDohApplyResult? _lastDnsOperationResult = null;
 
     public SettingsPage()
     {
@@ -240,6 +244,8 @@ public sealed partial class SettingsPage : Page
             _draftHotKeyTg = SettingsManager.Instance.HotKeyToggleTg ?? "";
             _draftHotKeyAll = SettingsManager.Instance.HotKeyToggleAll ?? "";
             RefreshHotKeysUiState();
+
+            RefreshDnsAdaptersAndState(selectProviderFromSettings: true);
         }
         finally
         {
@@ -256,6 +262,7 @@ public sealed partial class SettingsPage : Page
             RefreshLocalIpsetAndHostsLabels();
             UpdateServiceStatusInSettings();
             RefreshHotKeysUiState();
+            RefreshDnsLocalizedLabels();
             if (AppUpdateService.LastCheckResult != null)
             {
                 ApplyGuiUpdateResultToUi(AppUpdateService.LastCheckResult);
@@ -283,7 +290,7 @@ public sealed partial class SettingsPage : Page
             }
 
             // Force WinUI 3 ComboBox closed-header display to redraw localized ComboBoxItem strings
-            foreach (var cb in new[] { AppLanguageComboBox, AppThemeComboBox, AppBackdropComboBox, YoutubeWsComboBox, UpdateChannelComboBox })
+            foreach (var cb in new[] { AppLanguageComboBox, AppThemeComboBox, AppBackdropComboBox, YoutubeWsComboBox, UpdateChannelComboBox, SettingsDohProviderComboBox })
             {
                 if (cb != null && cb.SelectedIndex >= 0)
                 {
@@ -451,14 +458,24 @@ public sealed partial class SettingsPage : Page
     {
         LaunchParamsPanel.Visibility = string.Equals(tag, "launch", StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
         FiltersPanel.Visibility = string.Equals(tag, "filters", StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
+        DnsPanel.Visibility = string.Equals(tag, "dns", StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
         FilesFoldersPanel.Visibility = string.Equals(tag, "folders", StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
         UpdatesPanel.Visibility = string.Equals(tag, "updates", StringComparison.OrdinalIgnoreCase) ? Visibility.Visible : Visibility.Collapsed;
+
+        if (string.Equals(tag, "dns", StringComparison.OrdinalIgnoreCase))
+            RefreshDnsAdaptersAndState(selectProviderFromSettings: true);
+        if (DnsOperationResultBorder != null && DnsOperationResultBorder.Visibility == Visibility.Visible &&
+            _lastDnsOperationResult != null)
+        {
+            ShowDnsOperationResult(_lastDnsOperationResult);
+        }
 
         if (animate)
         {
             UIElement active = tag.ToLowerInvariant() switch
             {
                 "filters" => FiltersPanel,
+                "dns" => DnsPanel,
                 "folders" => FilesFoldersPanel,
                 "updates" => UpdatesPanel,
                 _ => LaunchParamsPanel
@@ -1549,6 +1566,459 @@ public sealed partial class SettingsPage : Page
                     "Глобальные горячие клавиши отключены.",
                     "Global hotkeys are disabled.");
             HotKeysStatusHintText.Foreground = ThemeTokens.GetBrush("TextSecondaryBrush");
+        }
+    }
+
+    // ── System DNS & DoH Management (#20, #21, #22, #23) ───────────────────
+
+    private void RefreshDnsAdaptersAndState(bool selectProviderFromSettings = false)
+    {
+        if (DnsAdapterComboBox == null || SettingsDohProviderComboBox == null)
+            return;
+
+        bool prev = _isLoadingDns;
+        _isLoadingDns = true;
+        try
+        {
+            if (selectProviderFromSettings)
+            {
+                string savedProvider = DnsProbeService.GetProvider(SettingsManager.Instance.SelectedDohProviderId).Id;
+                foreach (ComboBoxItem item in SettingsDohProviderComboBox.Items)
+                {
+                    if (string.Equals(item.Tag as string, savedProvider, StringComparison.OrdinalIgnoreCase))
+                    {
+                        SettingsDohProviderComboBox.SelectedItem = item;
+                        break;
+                    }
+                }
+            }
+
+            _dnsAdapters = DnsProbeService.GetNetworkAdapters(includeDownPhysical: false);
+            var displayItems = _dnsAdapters.ConvertAll(a => new ComboBoxItem
+            {
+                Content = a.DisplayLabel,
+                Tag = a.InterfaceGuid
+            });
+            DnsAdapterComboBox.ItemsSource = displayItems;
+
+            string preferredGuid = DnsProbeService.NormalizeInterfaceGuid(SettingsManager.Instance.SelectedDnsAdapterGuid);
+            int idx = _dnsAdapters.FindIndex(a => string.Equals(a.InterfaceGuid, preferredGuid, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0 && _dnsAdapters.Count > 0) idx = 0;
+
+            DnsAdapterComboBox.SelectedIndex = idx;
+            UpdateSelectedDnsAdapterReadback();
+        }
+        finally
+        {
+            _isLoadingDns = prev;
+        }
+    }
+
+    private void RefreshDnsLocalizedLabels()
+    {
+        if (DnsAdapterComboBox == null) return;
+        bool prev = _isLoadingDns;
+        _isLoadingDns = true;
+        try
+        {
+            string? selectedGuid = GetSelectedDnsAdapterGuid();
+            var displayItems = _dnsAdapters.ConvertAll(a => new ComboBoxItem
+            {
+                Content = a.DisplayLabel,
+                Tag = a.InterfaceGuid
+            });
+            DnsAdapterComboBox.ItemsSource = displayItems;
+            int idx = string.IsNullOrEmpty(selectedGuid)
+                ? -1
+                : _dnsAdapters.FindIndex(a => string.Equals(a.InterfaceGuid, selectedGuid, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0 && _dnsAdapters.Count > 0) idx = 0;
+            DnsAdapterComboBox.SelectedIndex = idx;
+            UpdateSelectedDnsAdapterReadback();
+            if (DnsOperationResultBorder != null &&
+                DnsOperationResultBorder.Visibility == Visibility.Visible &&
+                _lastDnsOperationResult != null)
+            {
+                string kind = _lastDnsOperationResult.Outcome switch
+                {
+                    WindowsDohOperationOutcome.Success => "Success",
+                    WindowsDohOperationOutcome.PartialSuccess => "Warning",
+                    _ => "Danger"
+                };
+                string badgeLabel = _lastDnsOperationResult.Outcome switch
+                {
+                    WindowsDohOperationOutcome.Success => LocalizationService.T("УСПЕХ", "SUCCESS"),
+                    WindowsDohOperationOutcome.PartialSuccess => LocalizationService.T("ЧАСТИЧНО", "PARTIAL"),
+                    _ => LocalizationService.T("ОШИБКА", "ERROR")
+                };
+                SetDnsModeBadge(DnsOperationResultBadge, DnsOperationResultBadgeText, badgeLabel, kind);
+            }
+        }
+        finally
+        {
+            _isLoadingDns = prev;
+        }
+    }
+
+    private string? GetSelectedDnsAdapterGuid()
+    {
+        if (DnsAdapterComboBox?.SelectedItem is ComboBoxItem item && item.Tag is string guid && !string.IsNullOrWhiteSpace(guid))
+            return guid;
+        return null;
+    }
+
+    private DnsAdapterSnapshot? GetSelectedDnsAdapterSnapshot()
+    {
+        string? guid = GetSelectedDnsAdapterGuid();
+        if (string.IsNullOrWhiteSpace(guid)) return null;
+        return DnsProbeService.GetAdapterSnapshotByGuid(guid);
+    }
+
+    private void UpdateSelectedDnsAdapterReadback()
+    {
+        if (DnsCurrentIpv4Text == null || DnsCurrentIpv6Text == null || DnsCurrentDohDetailText == null || DnsBackupStatusText == null)
+            return;
+
+        var guid = GetSelectedDnsAdapterGuid();
+        var adapter = string.IsNullOrEmpty(guid)
+            ? null
+            : _dnsAdapters.Find(a => string.Equals(a.InterfaceGuid, guid, StringComparison.OrdinalIgnoreCase));
+
+        if (adapter == null)
+        {
+            SetDnsModeBadge(DnsIpv4ModeBadge, DnsIpv4ModeBadgeText, LocalizationService.T("НЕТ", "NONE"), "Neutral");
+            SetDnsModeBadge(DnsIpv6ModeBadge, DnsIpv6ModeBadgeText, LocalizationService.T("НЕТ", "NONE"), "Neutral");
+            SetDnsModeBadge(DnsDohStatusBadge, DnsDohStatusBadgeText, LocalizationService.T("НЕ ОПРЕДЕЛЕНО", "UNKNOWN"), "Neutral");
+            DnsCurrentIpv4Text.Text = LocalizationService.T("Активный физический сетевой адаптер не найден.", "No active physical network adapter found.");
+            DnsCurrentIpv6Text.Text = "—";
+            DnsCurrentDohDetailText.Text = "—";
+            DnsBackupStatusText.Text = LocalizationService.T("Выберите активный адаптер для просмотра резервной копии.", "Select an active adapter to view backup status.");
+            if (SettingsEnableDohBtn != null) SettingsEnableDohBtn.IsEnabled = false;
+            if (SettingsRestoreDnsBtn != null) SettingsRestoreDnsBtn.IsEnabled = false;
+            if (SettingsResetDhcpBtn != null) SettingsResetDhcpBtn.IsEnabled = false;
+            return;
+        }
+
+        // IPv4
+        string v4Mode = adapter.IsIpv4Dhcp ? "DHCP" : LocalizationService.T("СТАТИЧЕСКИЙ", "STATIC");
+        SetDnsModeBadge(DnsIpv4ModeBadge, DnsIpv4ModeBadgeText, v4Mode, adapter.IsIpv4Dhcp ? "Neutral" : "Info");
+        DnsCurrentIpv4Text.Text = adapter.Ipv4Servers.Count > 0
+            ? string.Join(", ", adapter.Ipv4Servers)
+            : LocalizationService.T("не назначены", "none");
+
+        // IPv6
+        string v6Mode = adapter.IsIpv6Dhcp ? "DHCP" : LocalizationService.T("СТАТИЧЕСКИЙ", "STATIC");
+        SetDnsModeBadge(DnsIpv6ModeBadge, DnsIpv6ModeBadgeText, v6Mode, adapter.IsIpv6Dhcp ? "Neutral" : "Info");
+        DnsCurrentIpv6Text.Text = adapter.Ipv6Servers.Count > 0
+            ? string.Join(", ", adapter.Ipv6Servers)
+            : LocalizationService.T("не назначены (авто / DHCP)", "none (auto / DHCP)");
+
+        // DoH status
+        switch (adapter.DohStatus.State)
+        {
+            case AdapterDohVerificationState.Active:
+                SetDnsModeBadge(DnsDohStatusBadge, DnsDohStatusBadgeText, LocalizationService.T("DOH АКТИВЕН", "DOH ACTIVE"), "Success");
+                break;
+            case AdapterDohVerificationState.Partial:
+                SetDnsModeBadge(DnsDohStatusBadge, DnsDohStatusBadgeText, LocalizationService.T("ЧАСТИЧНО", "PARTIAL"), "Warning");
+                break;
+            default:
+                SetDnsModeBadge(DnsDohStatusBadge, DnsDohStatusBadgeText, LocalizationService.T("DOH ВЫКЛЮЧЕН", "DOH OFF"), "Warning");
+                break;
+        }
+        DnsCurrentDohDetailText.Text = adapter.DohStatus.Summary;
+
+        // Backup status
+        var backup = DnsProbeService.GetAdapterBackup(adapter.InterfaceGuid);
+        if (backup != null)
+        {
+            DnsBackupStatusText.Text = LocalizationService.T(
+                $"Сохранено ({backup.SavedAtUtc.ToLocalTime():dd.MM.yyyy HH:mm}): {backup.FormatSummary()}",
+                $"Saved ({backup.SavedAtUtc.ToLocalTime():yyyy-MM-dd HH:mm}): {backup.FormatSummary()}");
+            DnsBackupStatusText.Foreground = ThemeTokens.GetBrush("StatusSuccessBrush");
+        }
+        else
+        {
+            DnsBackupStatusText.Text = LocalizationService.T(
+                "Резервная копия для этого адаптера ещё не создана. Она сохранится автоматически перед первым изменением DNS.",
+                "No backup saved for this adapter yet. It will be saved automatically before the first DNS change.");
+            DnsBackupStatusText.Foreground = ThemeTokens.GetBrush("TextSecondaryBrush");
+        }
+
+        bool busy = _isDnsOperationRunning;
+        if (SettingsEnableDohBtn != null) SettingsEnableDohBtn.IsEnabled = !busy;
+        if (SettingsRestoreDnsBtn != null) SettingsRestoreDnsBtn.IsEnabled = !busy && backup != null;
+        if (SettingsResetDhcpBtn != null) SettingsResetDhcpBtn.IsEnabled = !busy;
+    }
+
+    private static void SetDnsModeBadge(Border badge, TextBlock text, string label, string kind)
+    {
+        if (badge == null || text == null) return;
+        string prefix = kind switch
+        {
+            "Success" => "StatusSuccess",
+            "Warning" => "StatusWarning",
+            "Danger" => "StatusDanger",
+            "Info" => "StatusInfo",
+            _ => "StatusNeutral"
+        };
+        badge.Background = ThemeTokens.GetBrush($"{prefix}BgBrush");
+        badge.BorderBrush = ThemeTokens.GetBrush($"{prefix}BorderBrush");
+        badge.BorderThickness = new Thickness(1);
+        text.Text = label;
+        text.Foreground = ThemeTokens.GetBrush($"{prefix}Brush");
+    }
+
+    private void DnsAdapterComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoadingDns) return;
+        var guid = GetSelectedDnsAdapterGuid();
+        if (!string.IsNullOrEmpty(guid))
+        {
+            SettingsManager.Instance.SelectedDnsAdapterGuid = DnsProbeService.NormalizeInterfaceGuid(guid);
+            SettingsManager.Save();
+        }
+        UpdateSelectedDnsAdapterReadback();
+    }
+
+    private void SettingsDohProviderComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoadingDns) return;
+        var providerId = (SettingsDohProviderComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+        if (!string.IsNullOrWhiteSpace(providerId))
+        {
+            SettingsManager.Instance.SelectedDohProviderId = DnsProbeService.GetProvider(providerId).Id;
+            SettingsManager.Save();
+        }
+    }
+
+    private void DnsRefreshAdaptersBtn_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshDnsAdaptersAndState(selectProviderFromSettings: false);
+    }
+
+    private void SetDnsControlsBusy(bool busy)
+    {
+        _isDnsOperationRunning = busy;
+        if (DnsAdapterComboBox != null) DnsAdapterComboBox.IsEnabled = !busy;
+        if (DnsRefreshAdaptersBtn != null) DnsRefreshAdaptersBtn.IsEnabled = !busy;
+        if (SettingsDohProviderComboBox != null) SettingsDohProviderComboBox.IsEnabled = !busy;
+        if (SettingsEnableDohBtn != null) SettingsEnableDohBtn.IsEnabled = !busy && _dnsAdapters.Count > 0;
+        if (SettingsResetDhcpBtn != null) SettingsResetDhcpBtn.IsEnabled = !busy && _dnsAdapters.Count > 0;
+        if (SettingsRestoreDnsBtn != null)
+        {
+            var guid = GetSelectedDnsAdapterGuid();
+            SettingsRestoreDnsBtn.IsEnabled = !busy && !string.IsNullOrEmpty(guid) && DnsProbeService.HasAdapterBackup(guid);
+        }
+    }
+
+    private void ShowDnsOperationResult(WindowsDohApplyResult result)
+    {
+        if (DnsOperationResultBorder == null || DnsOperationResultTitleText == null ||
+            DnsOperationResultBadge == null || DnsOperationResultBadgeText == null ||
+            DnsOperationResultDetailsText == null)
+        {
+            return;
+        }
+        _lastDnsOperationResult = result;
+
+        string kind = result.Outcome switch
+        {
+            WindowsDohOperationOutcome.Success => "Success",
+            WindowsDohOperationOutcome.PartialSuccess => "Warning",
+            _ => "Danger"
+        };
+        string badgeLabel = result.Outcome switch
+        {
+            WindowsDohOperationOutcome.Success => LocalizationService.T("УСПЕХ", "SUCCESS"),
+            WindowsDohOperationOutcome.PartialSuccess => LocalizationService.T("ЧАСТИЧНО", "PARTIAL"),
+            _ => LocalizationService.T("ОШИБКА", "ERROR")
+        };
+
+        string prefix = kind switch
+        {
+            "Success" => "StatusSuccess",
+            "Warning" => "StatusWarning",
+            _ => "StatusDanger"
+        };
+
+        DnsOperationResultBorder.Background = ThemeTokens.GetBrush($"{prefix}BgBrush");
+        DnsOperationResultBorder.BorderBrush = ThemeTokens.GetBrush($"{prefix}BorderBrush");
+        DnsOperationResultTitleText.Text = result.Summary;
+        DnsOperationResultTitleText.Foreground = ThemeTokens.GetBrush("TextPrimaryBrush");
+        SetDnsModeBadge(DnsOperationResultBadge, DnsOperationResultBadgeText, badgeLabel, kind);
+
+        var detailLines = new List<string>();
+        foreach (var ar in result.AdapterResults)
+        {
+            foreach (var err in ar.Errors)
+                detailLines.Add($"[{ar.AdapterName}] {err}");
+        }
+        if (detailLines.Count == 0 && result.Outcome != WindowsDohOperationOutcome.Success)
+        {
+            detailLines.AddRange(result.Logs);
+        }
+
+        if (detailLines.Count > 0)
+        {
+            DnsOperationResultDetailsText.Text = string.Join(Environment.NewLine, detailLines);
+            DnsOperationResultDetailsText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            DnsOperationResultDetailsText.Text = "";
+            DnsOperationResultDetailsText.Visibility = Visibility.Collapsed;
+        }
+
+        DnsOperationResultBorder.Visibility = Visibility.Visible;
+        AccessibilityService.Announce(DnsOperationResultTitleText, result.Summary);
+    }
+
+    private async Task<bool> ConfirmDnsChangeAsync(string title, string body, string primaryButtonText)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = new TextBlock
+            {
+                Text = body,
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = 13
+            },
+            PrimaryButtonText = primaryButtonText,
+            CloseButtonText = LocalizationService.T("Отмена", "Cancel"),
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = this.XamlRoot
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
+
+    private async void SettingsEnableDohBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var adapter = GetSelectedDnsAdapterSnapshot();
+        if (adapter == null) return;
+
+        string providerId = (SettingsDohProviderComboBox.SelectedItem as ComboBoxItem)?.Tag as string
+                            ?? SettingsManager.Instance.SelectedDohProviderId;
+        var provider = DnsProbeService.GetProvider(providerId);
+
+        string backupNote = DnsProbeService.HasAdapterBackup(adapter.InterfaceGuid)
+            ? LocalizationService.T("Ранее сохранённая резервная копия для этого адаптера будет сохранена без перезаписи.", "Existing backup for this adapter will be kept intact.")
+            : LocalizationService.T("Текущие настройки IPv4 и IPv6 DNS будут автоматически сохранены в резервную копию.", "Current IPv4 and IPv6 DNS settings will be saved to backup automatically.");
+
+        string body = LocalizationService.T(
+            $"Будут изменены системные настройки DNS Windows только для выбранного адаптера:\n\n" +
+            $"Адаптер: {adapter.Name} ({adapter.Description})\n" +
+            $"Текущие IPv4 DNS: {adapter.FormatIpv4Summary()}\n" +
+            $"Текущие IPv6 DNS: {adapter.FormatIpv6Summary()}\n\n" +
+            $"Новые настройки: {provider.PrimaryIp}, {provider.SecondaryIp} ({provider.TemplateUrl}, autoupgrade=yes, udpfallback=no)\n\n" +
+            $"{backupNote}\n\nПродолжить?",
+            $"Windows system DNS settings will be modified ONLY for the selected adapter:\n\n" +
+            $"Adapter: {adapter.Name} ({adapter.Description})\n" +
+            $"Current IPv4 DNS: {adapter.FormatIpv4Summary()}\n" +
+            $"Current IPv6 DNS: {adapter.FormatIpv6Summary()}\n\n" +
+            $"New settings: {provider.PrimaryIp}, {provider.SecondaryIp} ({provider.TemplateUrl}, autoupgrade=yes, udpfallback=no)\n\n" +
+            $"{backupNote}\n\nContinue?");
+
+        if (!await ConfirmDnsChangeAsync(
+                LocalizationService.T("Изменение системного DNS и DoH", "Modify system DNS and DoH"),
+                body,
+                LocalizationService.T("Применить DoH", "Apply DoH")))
+        {
+            return;
+        }
+
+        SetDnsControlsBusy(true);
+        try
+        {
+            var result = await DnsProbeService.EnableWindowsDohAsync(provider.Id, adapter.InterfaceGuid);
+            RefreshDnsAdaptersAndState(selectProviderFromSettings: false);
+            ShowDnsOperationResult(result);
+        }
+        finally
+        {
+            SetDnsControlsBusy(false);
+            UpdateSelectedDnsAdapterReadback();
+        }
+    }
+
+    private async void SettingsRestoreDnsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var adapter = GetSelectedDnsAdapterSnapshot();
+        if (adapter == null) return;
+
+        var backup = DnsProbeService.GetAdapterBackup(adapter.InterfaceGuid);
+        if (backup == null) return;
+
+        string body = LocalizationService.T(
+            $"Будут восстановлены сохранённые настройки DNS для выбранного адаптера:\n\n" +
+            $"Адаптер: {adapter.Name} ({adapter.Description})\n" +
+            $"Текущие IPv4 DNS: {adapter.FormatIpv4Summary()}\n" +
+            $"Текущие IPv6 DNS: {adapter.FormatIpv6Summary()}\n\n" +
+            $"Будет возвращено:\nIPv4: {backup.FormatIpv4Summary()}\nIPv6: {backup.FormatIpv6Summary()}\n\nПродолжить?",
+            $"Saved DNS settings will be restored ONLY for the selected adapter:\n\n" +
+            $"Adapter: {adapter.Name} ({adapter.Description})\n" +
+            $"Current IPv4 DNS: {adapter.FormatIpv4Summary()}\n" +
+            $"Current IPv6 DNS: {adapter.FormatIpv6Summary()}\n\n" +
+            $"Will restore:\nIPv4: {backup.FormatIpv4Summary()}\nIPv6: {backup.FormatIpv6Summary()}\n\nContinue?");
+
+        if (!await ConfirmDnsChangeAsync(
+                LocalizationService.T("Возврат предыдущих настроек DNS", "Restore previous DNS settings"),
+                body,
+                LocalizationService.T("Восстановить", "Restore")))
+        {
+            return;
+        }
+
+        SetDnsControlsBusy(true);
+        try
+        {
+            var result = await DnsProbeService.RestorePreviousDnsAsync(adapter.InterfaceGuid);
+            RefreshDnsAdaptersAndState(selectProviderFromSettings: false);
+            ShowDnsOperationResult(result);
+        }
+        finally
+        {
+            SetDnsControlsBusy(false);
+            UpdateSelectedDnsAdapterReadback();
+        }
+    }
+
+    private async void SettingsResetDhcpBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var adapter = GetSelectedDnsAdapterSnapshot();
+        if (adapter == null) return;
+
+        string body = LocalizationService.T(
+            $"Настройки DNS будут сброшены на автоматические (DHCP) только для выбранного адаптера:\n\n" +
+            $"Адаптер: {adapter.Name} ({adapter.Description})\n" +
+            $"Текущие IPv4 DNS: {adapter.FormatIpv4Summary()}\n" +
+            $"Текущие IPv6 DNS: {adapter.FormatIpv6Summary()}\n\n" +
+            $"Исходные настройки сохраняются в резервную копию (если её ещё нет).\n\nПродолжить?",
+            $"DNS settings will be reset to automatic (DHCP) ONLY for the selected adapter:\n\n" +
+            $"Adapter: {adapter.Name} ({adapter.Description})\n" +
+            $"Current IPv4 DNS: {adapter.FormatIpv4Summary()}\n" +
+            $"Current IPv6 DNS: {adapter.FormatIpv6Summary()}\n\n" +
+            $"Original settings are backed up automatically (if not already saved).\n\nContinue?");
+
+        if (!await ConfirmDnsChangeAsync(
+                LocalizationService.T("Сброс DNS на DHCP", "Reset DNS to DHCP"),
+                body,
+                LocalizationService.T("Сбросить в DHCP", "Reset to DHCP")))
+        {
+            return;
+        }
+
+        SetDnsControlsBusy(true);
+        try
+        {
+            var result = await DnsProbeService.ResetDnsToDhcpAsync(adapter.InterfaceGuid);
+            RefreshDnsAdaptersAndState(selectProviderFromSettings: false);
+            ShowDnsOperationResult(result);
+        }
+        finally
+        {
+            SetDnsControlsBusy(false);
+            UpdateSelectedDnsAdapterReadback();
         }
     }
 }

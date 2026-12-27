@@ -356,8 +356,23 @@
 
                         <Border Style="{StaticResource HairlineDividerStyle}" Margin="0,2" />
 
-                        <TextBlock Text="Системный DoH (против NXDOMAIN)" Style="{StaticResource MirrlyTextSmallStyle}" />
-                        <ComboBox x:Name="DohProviderComboBox" HorizontalAlignment="Stretch" Height="32" AutomationProperties.Name="Выбор DoH-провайдера для Windows">
+                        <TextBlock Text="Системный DoH (выбранный адаптер)" Style="{StaticResource MirrlyTextSmallStyle}" />
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                            <ComboBox Grid.Column="0" x:Name="DiagDnsAdapterComboBox" HorizontalAlignment="Stretch" Height="32"
+                                      SelectionChanged="DiagDnsAdapterComboBox_SelectionChanged"
+                                      AutomationProperties.Name="Выбор сетевого адаптера для DNS" />
+                            <Button Grid.Column="1" x:Name="DiagDnsRefreshBtn" Click="DiagDnsRefreshBtn_Click"
+                                    services:MotionBehavior.PressScale="True" Style="{StaticResource SecondaryActionButtonStyle}"
+                                    Width="32" Height="32" Padding="0"
+                                    ToolTipService.ToolTip="Обновить список сетевых адаптеров"
+                                    AutomationProperties.Name="Обновить список сетевых адаптеров">
+                                <FontIcon Glyph="&#xE72C;" FontSize="12" AutomationProperties.AccessibilityView="Raw" />
+                            </Button>
+                        </Grid>
+                        <TextBlock x:Name="DiagDnsStatusText" Text="—" FontSize="11" Foreground="{ThemeResource TextSecondaryBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                        <ComboBox x:Name="DohProviderComboBox" HorizontalAlignment="Stretch" Height="32"
+                                  SelectionChanged="DohProviderComboBox_SelectionChanged"
+                                  AutomationProperties.Name="Выбор DoH-провайдера для Windows">
                             <ComboBoxItem Content="Quad9 (dns.quad9.net)" Tag="quad9" IsSelected="True" />
                             <ComboBoxItem Content="Google (dns.google)" Tag="google" />
                             <ComboBoxItem Content="Cloudflare (cloudflare-dns.com)" Tag="cloudflare" />
@@ -367,9 +382,12 @@
                                 <TextBlock Text="Включить DoH" FontSize="12" />
                             </Button>
                             <Button Grid.Column="1" x:Name="ResetDnsDhcpBtn" Click="ResetDnsDhcpBtn_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource SecondaryActionButtonStyle}" Height="32" Padding="10,0" AutomationProperties.Name="Сбросить DNS на DHCP">
-                                <TextBlock Text="Сбросить DNS" FontSize="12" />
+                                <TextBlock Text="Сбросить в DHCP" FontSize="12" />
                             </Button>
                         </Grid>
+                        <Button x:Name="RestorePrevDnsBtn" Click="RestorePrevDnsBtn_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource SecondaryActionButtonStyle}" HorizontalAlignment="Stretch" Height="32" IsEnabled="False" AutomationProperties.Name="Вернуть предыдущие настройки DNS">
+                            <TextBlock Text="Вернуть предыдущие настройки" FontSize="12" />
+                        </Button>
                     </StackPanel>
                 </Border>
 

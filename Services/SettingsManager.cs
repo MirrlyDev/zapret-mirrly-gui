@@ -94,6 +94,11 @@ public class AppSettings
     public string HotKeyToggleTg { get; set; } = "Ctrl+Alt+X";
     public string HotKeyToggleAll { get; set; } = "Ctrl+Alt+C";
 
+    // System DNS & DoH settings
+    public string SelectedDnsAdapterGuid { get; set; } = "";
+    public string SelectedDohProviderId { get; set; } = "quad9";
+    public Dictionary<string, AdapterDnsBackup> DnsAdapterBackups { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     // Version tracking
     public string LastSeenVersion { get; set; } = "";
     public string PendingListsMigrationFromVersion { get; set; } = "";
@@ -120,6 +125,26 @@ public static class SettingsManager
 
     public static string SettingsFilePath => FilePath;
     public static AppSettings Instance => _settings;
+
+    private static Dictionary<string, AdapterDnsBackup> NormalizeDnsBackups(Dictionary<string, AdapterDnsBackup>? raw)
+    {
+        var normalized = new Dictionary<string, AdapterDnsBackup>(StringComparer.OrdinalIgnoreCase);
+        if (raw == null) return normalized;
+
+        foreach (var kvp in raw)
+        {
+            if (kvp.Value == null) continue;
+            string guid = DnsProbeService.NormalizeInterfaceGuid(
+                string.IsNullOrWhiteSpace(kvp.Value.InterfaceGuid) ? kvp.Key : kvp.Value.InterfaceGuid);
+            if (string.IsNullOrEmpty(guid)) continue;
+
+            kvp.Value.InterfaceGuid = guid;
+            kvp.Value.Ipv4StaticServers ??= new List<string>();
+            kvp.Value.Ipv6StaticServers ??= new List<string>();
+            normalized[guid] = kvp.Value;
+        }
+        return normalized;
+    }
 
     public static void AtomicReplaceFile(string tmpPath, string targetPath)
     {
@@ -205,6 +230,9 @@ public static class SettingsManager
             }
 
             candidate.UpdateChannel = AppUpdateService.NormalizeUpdateChannel(candidate.UpdateChannel);
+            candidate.DnsAdapterBackups = NormalizeDnsBackups(candidate.DnsAdapterBackups);
+            candidate.SelectedDnsAdapterGuid = DnsProbeService.NormalizeInterfaceGuid(candidate.SelectedDnsAdapterGuid);
+            candidate.SelectedDohProviderId = DnsProbeService.GetProvider(candidate.SelectedDohProviderId).Id;
             parsed = candidate;
             return true;
         }
@@ -308,6 +336,7 @@ public static class SettingsManager
         {
             Directory.CreateDirectory(FolderPath);
             _settings.UpdateChannel = AppUpdateService.NormalizeUpdateChannel(_settings.UpdateChannel);
+            _settings.DnsAdapterBackups = NormalizeDnsBackups(_settings.DnsAdapterBackups);
             var json = JsonSerializer.Serialize(_settings, new JsonSerializerOptions { WriteIndented = true });
             using (var fs = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {

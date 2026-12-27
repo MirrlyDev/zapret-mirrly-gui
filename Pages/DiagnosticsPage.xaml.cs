@@ -92,6 +92,9 @@ public sealed partial class DiagnosticsPage : Page
     private readonly DispatcherTimer _realtimeEtaTimer;
     private bool _isFirstLoad = true;
     private bool _isLoadingUi = false;
+    private List<DnsAdapterSnapshot> _diagDnsAdapters = new();
+    private bool _isLoadingDiagDns = false;
+    private bool _isDiagDnsBusy = false;
 
     public DiagnosticsPage()
     {
@@ -115,6 +118,7 @@ public sealed partial class DiagnosticsPage : Page
             TriggerAutoStart();
         }
         RefreshDisplayedItemBrushes();
+        RefreshDiagDnsAdapters(selectProviderFromSettings: true);
     }
 
     public void TriggerAutoStart()
@@ -140,6 +144,7 @@ public sealed partial class DiagnosticsPage : Page
             TabSystemBtn.Style = (Style)Application.Current.Resources["PremiumAccentButtonStyle"];
 
             AnimationHelper.AnimatePanelSwitch(SystemDiagnosticsPanel);
+            RefreshDiagDnsAdapters(selectProviderFromSettings: true);
         }
         else
         {
@@ -211,6 +216,7 @@ public sealed partial class DiagnosticsPage : Page
             TimeoutComboBox.SelectionChanged += TimeoutComboBox_SelectionChanged;
 
             RefreshLocalizedDiagnosticsCombos();
+            RefreshDiagDnsAdapters(selectProviderFromSettings: true);
         }
         finally
         {
@@ -237,6 +243,7 @@ public sealed partial class DiagnosticsPage : Page
             try
             {
                 RefreshLocalizedDiagnosticsCombos();
+                RefreshDiagDnsLocalizedLabels();
                 UpdateSelectConfigsButtonText();
                 if (IspStatusTextBlock != null)
                 {
@@ -1054,25 +1061,210 @@ public sealed partial class DiagnosticsPage : Page
 
     private void SetDohButtonsEnabled(bool enabled)
     {
-        EnableWindowsDohBtn.IsEnabled = enabled;
-        ResetDnsDhcpBtn.IsEnabled = enabled;
-        DohProviderComboBox.IsEnabled = enabled;
-        RunSystemDiagnosticsBtn.IsEnabled = enabled;
+        _isDiagDnsBusy = !enabled;
+        if (DiagDnsAdapterComboBox != null) DiagDnsAdapterComboBox.IsEnabled = enabled;
+        if (DiagDnsRefreshBtn != null) DiagDnsRefreshBtn.IsEnabled = enabled;
+        if (DohProviderComboBox != null) DohProviderComboBox.IsEnabled = enabled;
+        if (RunSystemDiagnosticsBtn != null) RunSystemDiagnosticsBtn.IsEnabled = enabled;
+        if (EnableWindowsDohBtn != null) EnableWindowsDohBtn.IsEnabled = enabled && _diagDnsAdapters.Count > 0;
+        if (ResetDnsDhcpBtn != null) ResetDnsDhcpBtn.IsEnabled = enabled && _diagDnsAdapters.Count > 0;
+        if (RestorePrevDnsBtn != null)
+        {
+            var guid = GetSelectedDiagAdapterGuid();
+            RestorePrevDnsBtn.IsEnabled = enabled && !string.IsNullOrEmpty(guid) && DnsProbeService.HasAdapterBackup(guid);
+        }
+    }
+
+    private void RefreshDiagDnsAdapters(bool selectProviderFromSettings = false)
+    {
+        if (DiagDnsAdapterComboBox == null || DohProviderComboBox == null) return;
+        bool prev = _isLoadingDiagDns;
+        _isLoadingDiagDns = true;
+        try
+        {
+            if (selectProviderFromSettings)
+            {
+                string savedProvider = DnsProbeService.GetProvider(SettingsManager.Instance.SelectedDohProviderId).Id;
+                SetComboBoxByTag(DohProviderComboBox, savedProvider);
+            }
+
+            _diagDnsAdapters = DnsProbeService.GetNetworkAdapters(includeDownPhysical: false);
+            var items = _diagDnsAdapters.ConvertAll(a => new ComboBoxItem
+            {
+                Content = a.DisplayLabel,
+                Tag = a.InterfaceGuid
+            });
+            DiagDnsAdapterComboBox.ItemsSource = items;
+
+            string preferredGuid = DnsProbeService.NormalizeInterfaceGuid(SettingsManager.Instance.SelectedDnsAdapterGuid);
+            int idx = _diagDnsAdapters.FindIndex(a => string.Equals(a.InterfaceGuid, preferredGuid, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0 && _diagDnsAdapters.Count > 0) idx = 0;
+            DiagDnsAdapterComboBox.SelectedIndex = idx;
+            UpdateDiagDnsStatusLine();
+        }
+        finally
+        {
+            _isLoadingDiagDns = prev;
+        }
+    }
+
+    private void RefreshDiagDnsLocalizedLabels()
+    {
+        if (DiagDnsAdapterComboBox == null) return;
+        bool prev = _isLoadingDiagDns;
+        _isLoadingDiagDns = true;
+        try
+        {
+            string? selectedGuid = GetSelectedDiagAdapterGuid();
+            var items = _diagDnsAdapters.ConvertAll(a => new ComboBoxItem
+            {
+                Content = a.DisplayLabel,
+                Tag = a.InterfaceGuid
+            });
+            DiagDnsAdapterComboBox.ItemsSource = items;
+            int idx = string.IsNullOrEmpty(selectedGuid)
+                ? -1
+                : _diagDnsAdapters.FindIndex(a => string.Equals(a.InterfaceGuid, selectedGuid, StringComparison.OrdinalIgnoreCase));
+            if (idx < 0 && _diagDnsAdapters.Count > 0) idx = 0;
+            DiagDnsAdapterComboBox.SelectedIndex = idx;
+            UpdateDiagDnsStatusLine();
+        }
+        finally
+        {
+            _isLoadingDiagDns = prev;
+        }
+    }
+
+    private string? GetSelectedDiagAdapterGuid()
+    {
+        if (DiagDnsAdapterComboBox?.SelectedItem is ComboBoxItem item && item.Tag is string guid && !string.IsNullOrWhiteSpace(guid))
+            return guid;
+        return null;
+    }
+
+    private void UpdateDiagDnsStatusLine()
+    {
+        if (DiagDnsStatusText == null) return;
+        var guid = GetSelectedDiagAdapterGuid();
+        var adapter = string.IsNullOrEmpty(guid)
+            ? null
+            : _diagDnsAdapters.Find(a => string.Equals(a.InterfaceGuid, guid, StringComparison.OrdinalIgnoreCase));
+
+        if (adapter == null)
+        {
+            DiagDnsStatusText.Text = LocalizationService.T("Активный адаптер не найден.", "No active adapter found.");
+            if (EnableWindowsDohBtn != null) EnableWindowsDohBtn.IsEnabled = false;
+            if (ResetDnsDhcpBtn != null) ResetDnsDhcpBtn.IsEnabled = false;
+            if (RestorePrevDnsBtn != null) RestorePrevDnsBtn.IsEnabled = false;
+            return;
+        }
+
+        string dohBadge = adapter.DohStatus.State switch
+        {
+            AdapterDohVerificationState.Active => LocalizationService.T("DoH активен", "DoH active"),
+            AdapterDohVerificationState.Partial => LocalizationService.T("DoH частично", "DoH partial"),
+            _ => LocalizationService.T("DoH выключен", "DoH off")
+        };
+        bool hasBackup = DnsProbeService.HasAdapterBackup(adapter.InterfaceGuid);
+        string backupLabel = hasBackup
+            ? LocalizationService.T(" • есть бэкап", " • backup saved")
+            : "";
+        DiagDnsStatusText.Text = $"IPv4: {adapter.FormatIpv4Summary()} • {dohBadge}{backupLabel}";
+
+        if (!_isDiagDnsBusy)
+        {
+            if (EnableWindowsDohBtn != null) EnableWindowsDohBtn.IsEnabled = true;
+            if (ResetDnsDhcpBtn != null) ResetDnsDhcpBtn.IsEnabled = true;
+            if (RestorePrevDnsBtn != null) RestorePrevDnsBtn.IsEnabled = hasBackup;
+        }
+    }
+
+    private void DiagDnsAdapterComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoadingDiagDns) return;
+        var guid = GetSelectedDiagAdapterGuid();
+        if (!string.IsNullOrEmpty(guid))
+        {
+            SettingsManager.Instance.SelectedDnsAdapterGuid = DnsProbeService.NormalizeInterfaceGuid(guid);
+            SettingsManager.Save();
+        }
+        UpdateDiagDnsStatusLine();
+    }
+
+    private void DohProviderComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_isLoadingDiagDns) return;
+        var providerId = (DohProviderComboBox.SelectedItem as ComboBoxItem)?.Tag as string;
+        if (!string.IsNullOrWhiteSpace(providerId))
+        {
+            SettingsManager.Instance.SelectedDohProviderId = DnsProbeService.GetProvider(providerId).Id;
+            SettingsManager.Save();
+        }
+    }
+
+    private void DiagDnsRefreshBtn_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshDiagDnsAdapters(selectProviderFromSettings: false);
+    }
+
+    private async Task<bool> ConfirmDiagDnsChangeAsync(string title, string body, string primaryButtonText)
+    {
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap, FontSize = 13 },
+            PrimaryButtonText = primaryButtonText,
+            CloseButtonText = LocalizationService.T("Отмена", "Cancel"),
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = this.XamlRoot
+        };
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 
     private async void EnableWindowsDohBtn_Click(object sender, RoutedEventArgs e)
     {
-        string providerId = (DohProviderComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? "quad9";
+        var guid = GetSelectedDiagAdapterGuid();
+        var adapter = string.IsNullOrEmpty(guid) ? null : DnsProbeService.GetAdapterSnapshotByGuid(guid);
+        if (adapter == null)
+        {
+            DiagDnsStatusText.Text = LocalizationService.T("Выберите сетевой адаптер.", "Select a network adapter.");
+            return;
+        }
+
+        string providerId = (DohProviderComboBox.SelectedItem as ComboBoxItem)?.Tag as string
+                            ?? SettingsManager.Instance.SelectedDohProviderId;
         var provider = DnsProbeService.GetProvider(providerId);
+
+        string body = LocalizationService.T(
+            $"Будут изменены системные настройки DNS Windows только для выбранного адаптера:\n\n" +
+            $"Адаптер: {adapter.Name} ({adapter.Description})\n" +
+            $"Текущие IPv4 DNS: {adapter.FormatIpv4Summary()}\n" +
+            $"Текущие IPv6 DNS: {adapter.FormatIpv6Summary()}\n\n" +
+            $"Новые настройки: {provider.PrimaryIp}, {provider.SecondaryIp} ({provider.TemplateUrl}, udpfallback=no)\n\n" +
+            $"Исходные настройки будут сохранены в резервную копию (если её ещё нет). Продолжить?",
+            $"Windows system DNS settings will be modified ONLY for the selected adapter:\n\n" +
+            $"Adapter: {adapter.Name} ({adapter.Description})\n" +
+            $"Current IPv4 DNS: {adapter.FormatIpv4Summary()}\n" +
+            $"Current IPv6 DNS: {adapter.FormatIpv6Summary()}\n\n" +
+            $"New settings: {provider.PrimaryIp}, {provider.SecondaryIp} ({provider.TemplateUrl}, udpfallback=no)\n\n" +
+            $"Original settings will be saved to backup (if not already saved). Continue?");
+
+        if (!await ConfirmDiagDnsChangeAsync(
+                LocalizationService.T("Изменение системного DNS и DoH", "Modify system DNS and DoH"),
+                body,
+                LocalizationService.T("Применить DoH", "Apply DoH")))
+        {
+            return;
+        }
 
         SetDohButtonsEnabled(false);
         SystemDiagnosticsLogTextBox.Text += LocalizationService.T(
-            $"\nНастройка системного DoH ({provider.DisplayName})...\n",
-            $"\nConfiguring system DoH ({provider.DisplayName})...\n");
+            $"\nНастройка системного DoH ({provider.DisplayName}) для «{adapter.Name}»...\n",
+            $"\nConfiguring system DoH ({provider.DisplayName}) for '{adapter.Name}'...\n");
 
         try
         {
-            var result = await DnsProbeService.EnableWindowsDohAsync(providerId);
+            var result = await DnsProbeService.EnableWindowsDohAsync(provider.Id, adapter.InterfaceGuid);
             SystemDiagnosticsLogTextBox.Text += string.Join(Environment.NewLine, result.Logs) + "\n";
             if (result.RequiresWindows11)
             {
@@ -1082,30 +1274,99 @@ public sealed partial class DiagnosticsPage : Page
             }
             SystemDiagSummaryText.Text = result.Summary;
             AccessibilityService.Announce(SystemDiagSummaryText, result.Summary);
+            RefreshDiagDnsAdapters(selectProviderFromSettings: false);
         }
         finally
         {
             SetDohButtonsEnabled(true);
+            UpdateDiagDnsStatusLine();
+        }
+    }
+
+    private async void RestorePrevDnsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        var guid = GetSelectedDiagAdapterGuid();
+        var adapter = string.IsNullOrEmpty(guid) ? null : DnsProbeService.GetAdapterSnapshotByGuid(guid);
+        if (adapter == null) return;
+
+        var backup = DnsProbeService.GetAdapterBackup(adapter.InterfaceGuid);
+        if (backup == null) return;
+
+        string body = LocalizationService.T(
+            $"Восстановить предыдущие DNS для адаптера «{adapter.Name}»?\n\n" +
+            $"Текущие IPv4: {adapter.FormatIpv4Summary()}\n" +
+            $"Будет возвращено: {backup.FormatSummary()}",
+            $"Restore previous DNS settings for adapter '{adapter.Name}'?\n\n" +
+            $"Current IPv4: {adapter.FormatIpv4Summary()}\n" +
+            $"Will restore: {backup.FormatSummary()}");
+
+        if (!await ConfirmDiagDnsChangeAsync(
+                LocalizationService.T("Возврат предыдущих настроек DNS", "Restore previous DNS settings"),
+                body,
+                LocalizationService.T("Восстановить", "Restore")))
+        {
+            return;
+        }
+
+        SetDohButtonsEnabled(false);
+        SystemDiagnosticsLogTextBox.Text += LocalizationService.T(
+            $"\nВосстановление предыдущих настроек DNS для «{adapter.Name}»...\n",
+            $"\nRestoring previous DNS settings for '{adapter.Name}'...\n");
+
+        try
+        {
+            var result = await DnsProbeService.RestorePreviousDnsAsync(adapter.InterfaceGuid);
+            SystemDiagnosticsLogTextBox.Text += string.Join(Environment.NewLine, result.Logs) + "\n";
+            SystemDiagSummaryText.Text = result.Summary;
+            AccessibilityService.Announce(SystemDiagSummaryText, result.Summary);
+            RefreshDiagDnsAdapters(selectProviderFromSettings: false);
+        }
+        finally
+        {
+            SetDohButtonsEnabled(true);
+            UpdateDiagDnsStatusLine();
         }
     }
 
     private async void ResetDnsDhcpBtn_Click(object sender, RoutedEventArgs e)
     {
+        var guid = GetSelectedDiagAdapterGuid();
+        var adapter = string.IsNullOrEmpty(guid) ? null : DnsProbeService.GetAdapterSnapshotByGuid(guid);
+        if (adapter == null) return;
+
+        string body = LocalizationService.T(
+            $"Сбросить DNS на автоматический режим (DHCP) только для адаптера «{adapter.Name}»?\n\n" +
+            $"Текущие IPv4: {adapter.FormatIpv4Summary()}\n" +
+            $"Текущие IPv6: {adapter.FormatIpv6Summary()}",
+            $"Reset DNS to automatic (DHCP) ONLY for adapter '{adapter.Name}'?\n\n" +
+            $"Current IPv4: {adapter.FormatIpv4Summary()}\n" +
+            $"Current IPv6: {adapter.FormatIpv6Summary()}");
+
+        if (!await ConfirmDiagDnsChangeAsync(
+                LocalizationService.T("Сброс DNS на DHCP", "Reset DNS to DHCP"),
+                body,
+                LocalizationService.T("Сбросить в DHCP", "Reset to DHCP")))
+        {
+            return;
+        }
+
         SetDohButtonsEnabled(false);
         SystemDiagnosticsLogTextBox.Text += LocalizationService.T(
-            "\nСброс IPv4 DNS на автоматический режим (DHCP)...\n",
-            "\nResetting IPv4 DNS to automatic (DHCP)...\n");
+            $"\nСброс DNS на автоматический режим (DHCP) для «{adapter.Name}»...\n",
+            $"\nResetting DNS to automatic (DHCP) for '{adapter.Name}'...\n");
 
         try
         {
-            var result = await DnsProbeService.ResetDnsToDhcpAsync();
+            var result = await DnsProbeService.ResetDnsToDhcpAsync(adapter.InterfaceGuid);
             SystemDiagnosticsLogTextBox.Text += string.Join(Environment.NewLine, result.Logs) + "\n";
             SystemDiagSummaryText.Text = result.Summary;
             AccessibilityService.Announce(SystemDiagSummaryText, result.Summary);
+            RefreshDiagDnsAdapters(selectProviderFromSettings: false);
         }
         finally
         {
             SetDohButtonsEnabled(true);
+            UpdateDiagDnsStatusLine();
         }
     }
 }
