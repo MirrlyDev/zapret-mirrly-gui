@@ -15,7 +15,7 @@
 [![Zapret Engine](https://img.shields.io/badge/zapret2-Flowseal_v2.0.0-1E293B?logo=github&logoColor=F5A623)](https://github.com/Flowseal/zapret-discord-youtube)
 [![mirrlyengine](https://img.shields.io/badge/Proxy-Mirrlyengine_V6_(Rust)-1E293B?logo=rust&logoColor=DEA584)](https://github.com/MirrlyDev/mirrlyengine)
 <br/>
-[![Version](https://img.shields.io/badge/Релиз-v2.1.5-1E293B?logo=github&logoColor=00E676)](https://github.com/MirrlyDev/zapret-mirrly-gui/releases)
+[![Version](https://img.shields.io/badge/Релиз-v2.2.0-1E293B?logo=github&logoColor=00E676)](https://github.com/MirrlyDev/zapret-mirrly-gui/releases)
 [![Language](https://img.shields.io/badge/Язык-RU_%7C_EN-1E293B?logo=translate&logoColor=26A5E4)](Services/LocalizationService.cs)
 [![Genesis](https://img.shields.io/badge/Генезис-20.07.2026-1E293B?logo=git&logoColor=00E676)](CHANGELOG.md)
 [![Downloads](https://img.shields.io/github/downloads/MirrlyDev/zapret-mirrly-gui/total?color=1E293B&logo=github&logoColor=0088CC)](https://github.com/MirrlyDev/zapret-mirrly-gui/releases)
@@ -268,7 +268,7 @@ flowchart TD
 
 <div align="center">
 
-<img src="docs/assets/release_v2.1.5_collage.png" alt="Обзор интерфейса Zapret Mirrly GUI v2.1.5" width="940" />
+<img src="docs/assets/release_v2.2.0_collage.png" alt="Обзор интерфейса Zapret Mirrly GUI v2.2.0" width="940" />
 
 <br/><br/>
 
@@ -479,6 +479,8 @@ dotnet publish ZapretMirrlyGUI.csproj `
 | **`v2.0.1`** (17.12.2026) | Стабилизация и `tg://` фикс | 5-ступенчатый резолвер `TelegramLinkLauncher` (исправлена ошибка «Приложение не найдено»), обновление галереи скриншотов, коллажа и системных требований. |
 | **`v2.0.2`** (17.12.2026) | Экосистема MirrlyDev | Актуализирована страница «О проекте и поддержка» (`Mirrly TG Proxy`, `MirrlyGram`, `MirrlyBench`, `Mirrly`, портал `MirrlyDev`), удалены устаревшие карточки и обновлены ссылки репозиториев. |
 | **`v2.1.0`** (17.12.2026) | Установщик Setup и горячие клавиши | Создан фирменный GUI-установщик и деинсталлятор (`ZapretMirrlyGUI-Setup.exe`) с проверкой Windows 10 1809+ x64, автоустановкой VC++ Redistributable x64 и распакованным развёртыванием; добавлена настройка глобальных горячих клавиш в UI и лог сбоев запуска в `Program.cs`. |
+| **`v2.1.1–v2.1.5`** (17–23.12.2026) | Надёжность списков, `Unigram`, `WinDivert` и `DoH` | Монохромная иконка трея, защита путей установщика, `LoopbackExempt` для Unigram UWP, виртуализация списков на 1 млн строк, исправление `TCP Timestamps`, стартовые окна прав/конфликтов, чистая выгрузка `WinDivert` и проверка подмены DNS (`NXDOMAIN`). |
+| **`v2.2.0`** (28.12.2026) | Автозапуск без UAC, DNS/DoH по адаптеру и аудит `#12`, `#15`–`#41` | Автозапуск через Task Scheduler без UAC и окно первичной настройки, выбор и восстановление DNS/DoH по адаптеру, реальный пинг и единый скоринг стратегий, атомарное сохранение списков, безопасная очистка `hosts`, SemVer-каналы обновлений, переключатель `AutoDetectIsp`, `AppLogger` и транзакционный установщик с откатом. |
 
 ---
 

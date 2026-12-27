@@ -462,7 +462,7 @@ internal static class SystemChecks
             {
                 Timeout = TimeSpan.FromMinutes(3)
             };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretMirrlyGUI-Setup/2.1.5");
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("ZapretMirrlyGUI-Setup/2.2.0");
 
             using (var resp = await http.GetAsync(OfficialVcRedistX64Url, HttpCompletionOption.ResponseHeadersRead, ct))
             {

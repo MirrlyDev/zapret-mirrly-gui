@@ -56,7 +56,7 @@ public class GuiUpdateResult
 
 public static class AppUpdateService
 {
-    public const string CurrentGuiVersion = "2.1.5";
+    public const string CurrentGuiVersion = "2.2.0";
     public const string UpdateChannelStable = "stable";
     public const string UpdateChannelPrerelease = "prerelease";
 

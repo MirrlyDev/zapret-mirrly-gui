@@ -1008,30 +1008,38 @@ public sealed partial class MainWindow : Window
         if (string.IsNullOrWhiteSpace(changelog))
         {
             changelog = LocalizationService.T(
-                @"### Zapret Mirrly GUI v2.1.5
+                @"### Zapret Mirrly GUI v2.2.0
 
-Изменения по сравнению с v2.1.4:
-• **Исправление `TCP Timestamps` и паритет с Flowseal v2.0.0**:
-  - `EnableTcpTimestamps()` записывает корректную битовую маску (`(opts & 1) | 2`) и применяет `netsh interface tcp set global timestamps=enabled`; проверка `CheckTcpTimestamps()` переведена на построчный разбор вывода `netsh`.
-  - Убран UTF-8 BOM из флагов `utils/youtube_ws.enabled` и `utils/game_filter.enabled` в `Assets/zapret.zip`, исправлены `--wf-iface`, `--import=h` в `AutoHostlist` и разбор `exit 35` / `schannel` в DPI Checker.
-• **Модальные окна прав администратора и конфликтов при запуске**:
-  - Добавлено окно запроса прав администратора с кнопкой перезапуска (`Mutex` освобождается до `runas`) и окно выбора конфликтующих служб, процессов и зависшего `WinDivert`.
-• **Упорядоченная остановка `WinDivert` при выходе (включая трей)**:
-  - `StopBypass()` и единый `ShutdownAndExitAsync` останавливают `winws2.exe`, выгружают `WinDivert`/`WinDivert14` с ожиданием через SCM, отображают статус завершения в окне или тосте у трея и закрывают `mirrlyengine` без сброса `TgWsProxyEnabled`.
-• **Диагностика подмены DNS (`UDP/53 / NXDOMAIN`) и системный DoH**:
-  - Добавлена проверка `dns_nxdomain_spoof` (`UDP/53`, контрольный `TCP/53`, bootstrap-DoH по HTTP/2 для `Quad9`, `Google`, `Cloudflare`) и кнопки включения (`udpfallback=no`) / сброса системного DoH в Windows 11.",
-                @"### Zapret Mirrly GUI v2.1.5
+Изменения по сравнению с v2.1.5:
+• **Автозапуск без UAC и первый запуск**:
+  - Автозапуск перенесён в Планировщик заданий Windows (задача при входе с повышенными правами без запроса UAC).
+  - Добавлено окно первичной настройки автозапуска, сворачивания в трей и автоподключения обхода.
+• **DNS и DoH по выбранному адаптеру (#20–#23)**:
+  - Настройка и сброс DNS/DoH выполняются только на выбранном адаптере с резервной копией, проверкой кода выхода команд и честной проверкой DoH.
+• **Диагностика и тестирование стратегий (#24–#27)**:
+  - Убрана подстановка фиктивного пинга 45 мс, унифицирован расчёт лучшей стратегии, добавлена блокировка параллельных запусков и строгая проверка HTTP-кодов.
+• **Списки, ядро и устойчивость работы (#15–#19, #28, #38, #40)**:
+  - Атомарное сохранение списков, изоляция ошибок чтения, блокировка редактора на время записи, безопасная очистка hosts, резервное копирование при переустановке, сохранение пользовательских .bat, проверка запуска службы и безопасный ввод/вывод процессов.
+• **Обновления, приватность, логи и установщик (#12, #29–#37, #39, #41)**:
+  - Отключение автопроверки обновлений реально блокирует сетевые запросы, ошибки отображаются явно, добавлены SemVer-каналы (`stable`/`prerelease`) и валидация ZIP-бэкапов.
+  - Добавлен переключатель автоопределения провайдера (`AutoDetectIsp`) и структурированный журнал `AppLogger` вместо пустых блоков catch.
+  - Установщик получил транзакционную установку с откатом, сохранение настроек автозапуска при обновлении и строгую деинсталляцию по манифесту.",
+                @"### Zapret Mirrly GUI v2.2.0
 
-Changes since v2.1.4:
-• **TCP Timestamps fix and Flowseal v2.0.0 parity**:
-  - `EnableTcpTimestamps()` preserves bit 0 and sets bit 1 (`(opts & 1) | 2`) alongside live `netsh interface tcp set global timestamps=enabled`; diagnostics parse `netsh` per line.
-  - Stripped UTF-8 BOM from `utils/youtube_ws.enabled` and `utils/game_filter.enabled` in `Assets/zapret.zip`, fixed `--wf-iface`, `--import=h` in `AutoHostlist`, and tightened `exit 35` / `schannel` checks in DPI Checker.
-• **Startup elevation and conflict modals**:
-  - Added Administrator Rights Required modal with relaunch (releasing the single-instance mutex before `runas`) and selective Startup Conflicts resolver for rival services, processes, and orphan `WinDivert`.
-• **Ordered `WinDivert` shutdown (including tray exit)**:
-  - `StopBypass()` and `ShutdownAndExitAsync` stop `winws2.exe`, unload `WinDivert`/`WinDivert14` with SCM polling, show completion status in the main window or tray-area toast, and stop `mirrlyengine` without clearing `TgWsProxyEnabled`.
-• **DNS spoofing (`UDP/53 / NXDOMAIN`) probe and Windows 11 DoH**:
-  - Added `dns_nxdomain_spoof` check (`UDP/53`, `TCP/53` control, HTTP/2 bootstrap DoH for `Quad9`, `Google`, `Cloudflare`) and inline controls to enable (`udpfallback=no`) or reset system DoH.");
+Changes since v2.1.5:
+• **UAC-free autostart and first-run onboarding**:
+  - Logon autostart uses Windows Task Scheduler (`Highest` level, no UAC prompt).
+  - Added first-run onboarding modal for autostart, tray mode, and bypass auto-connect.
+• **Per-adapter DNS and DoH (#20–#23)**:
+  - DNS/DoH changes target only the selected adapter with backup restore, strict command verification, and accurate DoH checks.
+• **Diagnostics and strategy testing (#24–#27)**:
+  - Removed hardcoded 45 ms ping fallback, unified strategy scoring, added a single-flight diagnostic lock, and enforced HTTP status checks.
+• **Lists, core, and process hardening (#15–#19, #28, #38, #40)**:
+  - Atomic list saves, load-error isolation, save-time editor lock, safe hosts cleanup, reinstall backup, custom `.bat` preservation, real service start verification, and safe process IO.
+• **Updates, privacy, logging, and installer (#12, #29–#37, #39, #41)**:
+  - Disabling auto-check suppresses network requests, update errors surface explicitly, added SemVer channels (`stable`/`prerelease`) and ZIP import validation.
+  - Added `AutoDetectIsp` privacy toggle and structured `AppLogger` replacing silent catch blocks.
+  - Added transactional installer staging/rollback, autostart preservation on upgrade, and strict manifest-only uninstall.");
         }
 
         ShowVersionModal(
