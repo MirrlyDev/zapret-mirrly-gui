@@ -191,6 +191,47 @@ internal static class SystemChecks
         return full.TrimEnd('\\', '/');
     }
 
+    public static string AppendAppSubfolderIfNeeded(string selectedPath)
+    {
+        string normalized = NormalizeDirectoryPath(selectedPath);
+        string noTrailingSlash = normalized.TrimEnd('\\', '/');
+        string leaf = Path.GetFileName(noTrailingSlash);
+        if (string.IsNullOrEmpty(leaf) ||
+            (!leaf.Equals("Zapret Mirrly GUI", StringComparison.OrdinalIgnoreCase) &&
+             !leaf.Equals("ZapretMirrlyGUI", StringComparison.OrdinalIgnoreCase)))
+        {
+            return Path.Combine(normalized, "Zapret Mirrly GUI");
+        }
+        return normalized;
+    }
+
+    public static bool HasReparsePointInPath(string rootDir, string fullPath)
+    {
+        if (IsReparsePoint(rootDir) || IsReparsePoint(fullPath))
+            return true;
+
+        try
+        {
+            string normRoot = NormalizeDirectoryPath(rootDir);
+            string rootPrefix = normRoot.EndsWith("\\", StringComparison.Ordinal) ? normRoot : normRoot + "\\";
+            string? current = Path.GetDirectoryName(Path.GetFullPath(fullPath));
+            while (!string.IsNullOrEmpty(current) &&
+                   current!.Length > normRoot.Length &&
+                   current.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                if (IsReparsePoint(current))
+                    return true;
+                current = Path.GetDirectoryName(current);
+            }
+        }
+        catch
+        {
+            return true;
+        }
+
+        return false;
+    }
+
     public static bool IsReparsePoint(string path)
     {
         try
@@ -297,6 +338,10 @@ internal static class SystemChecks
         {
             full = NormalizeDirectoryPath(trimmed);
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             return (false, ru ? $"Некорректный путь: {ex.Message}" : $"Invalid path: {ex.Message}", null);
@@ -315,6 +360,24 @@ internal static class SystemChecks
              fullNoSlash.StartsWith(winDir + "\\", StringComparison.OrdinalIgnoreCase)))
         {
             return (false, ru ? "Нельзя устанавливать в системную папку Windows." : "Cannot install inside the Windows folder.", null);
+        }
+
+        foreach (string appDataDir in new[]
+        {
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "ZapretMirrlyGUI"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZapretMirrlyGUI")
+        })
+        {
+            string normData = appDataDir.TrimEnd('\\', '/');
+            if (!string.IsNullOrEmpty(normData) &&
+                (fullNoSlash.Equals(normData, StringComparison.OrdinalIgnoreCase) ||
+                 fullNoSlash.StartsWith(normData + "\\", StringComparison.OrdinalIgnoreCase)))
+            {
+                return (false,
+                    ru ? "Нельзя устанавливать внутрь служебной папки данных ZapretMirrlyGUI (%ProgramData% или %LocalAppData%)."
+                       : "Cannot install inside ZapretMirrlyGUI data directories (%ProgramData% or %LocalAppData%).",
+                    null);
+            }
         }
 
         foreach (string protectedDir in GetProtectedExactAndAncestorDirectories())
@@ -435,6 +498,10 @@ internal static class SystemChecks
                 ? $"Установка VC++ завершилась с кодом {code}."
                 : $"VC++ installation exited with code {code}.");
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
             return (false, ru
@@ -508,6 +575,10 @@ internal static class SystemChecks
 
             detail = subject;
             return true;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
         }
         catch (Exception ex)
         {

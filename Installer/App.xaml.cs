@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
+using ZapretMirrlyGUI.Services;
 
 namespace ZapretMirrlyGUI.Setup;
 
@@ -21,8 +22,8 @@ public partial class App : Application
 
         if (isSilent)
         {
-            RunSilentAsync(isUninstall).GetAwaiter().GetResult();
-            Shutdown(0);
+            int exitCode = RunSilentAsync(isUninstall).GetAwaiter().GetResult();
+            Shutdown(exitCode);
             return;
         }
 
@@ -31,33 +32,47 @@ public partial class App : Application
         win.Show();
     }
 
-    private static async Task RunSilentAsync(bool isUninstall)
+    private static async Task<int> RunSilentAsync(bool isUninstall)
     {
         var progress = new Progress<(string Status, double Progress)>(_ => { });
         if (isUninstall)
         {
             string? dir = InstallEngine.TryGetExistingInstallDirectory();
-            if (!string.IsNullOrWhiteSpace(dir))
-            {
-                await InstallEngine.UninstallAsync(dir!, removeUserData: false, ru: true, progress);
-            }
+            if (string.IsNullOrWhiteSpace(dir))
+                return 1;
+
+            var res = await InstallEngine.UninstallAsync(dir!, removeUserData: false, ru: true, progress);
+            return res.Outcome == InstallEngine.OperationOutcome.Success ? 0 : 1;
         }
         else
         {
             var report = SystemChecks.InspectSystem();
             if (!report.IsOsSupported)
-                return;
+                return 1;
 
-            string dir = InstallEngine.GetDefaultInstallDirectory();
-            await InstallEngine.InstallAsync(
+            string? existingDir = InstallEngine.TryGetExistingInstallDirectory();
+            string dir = existingDir ?? InstallEngine.GetDefaultInstallDirectory();
+            bool preserveAutostart = existingDir != null && WindowsAutostartManager.IsAutostartEnabled();
+            bool startMinimized = false;
+            bool autoConnect = false;
+            if (existingDir != null)
+            {
+                InstallEngine.TryReadExistingAutostartSettings(out startMinimized, out autoConnect);
+            }
+
+            var res = await InstallEngine.InstallAsync(
                 dir,
                 installVcRedistIfMissing: !report.HasVcRedistX64,
                 createDesktopShortcut: true,
                 createStartMenuShortcut: true,
-                runAtStartup: false,
+                runAtStartup: preserveAutostart,
                 ru: true,
                 progress,
-                System.Threading.CancellationToken.None);
+                System.Threading.CancellationToken.None,
+                startMinimizedToTray: startMinimized,
+                autoConnectBypassOnStart: autoConnect,
+                markAutostartOnboardingCompleted: existingDir != null);
+            return res.Outcome == InstallEngine.OperationOutcome.Success ? 0 : 1;
         }
     }
 }

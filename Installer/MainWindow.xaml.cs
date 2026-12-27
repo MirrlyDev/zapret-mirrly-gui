@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
@@ -14,6 +15,7 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using ZapretMirrlyGUI.Services;
 
 namespace ZapretMirrlyGUI.Setup;
 
@@ -28,9 +30,12 @@ public partial class MainWindow : Window
     private enum ScreenMode { Welcome, Unsupported, Progress, Done, Uninstall }
 
     private readonly bool _isPreview;
+    private readonly bool _isUpdateMode;
     private readonly string? _uninstallTargetDir;
     private ScreenMode _mode;
     private bool _ru;
+    private bool _isInitializingOptions;
+    private bool _operationInProgress;
     private bool _installSucceeded = false;
     private bool _uninstalledDone = false;
     private SystemChecks.PreflightReport _report;
@@ -53,9 +58,15 @@ public partial class MainWindow : Window
         };
 
         string? existingDir = InstallEngine.TryGetExistingInstallDirectory();
+        _isUpdateMode = existingDir != null;
         string defaultDir = existingDir ?? InstallEngine.GetDefaultInstallDirectory();
         _uninstallTargetDir = existingDir;
         InstallPathBox.Text = defaultDir;
+
+        if (_isUpdateMode && !startInUninstall)
+        {
+            HydrateExistingAutostartOptions();
+        }
 
         if (!string.IsNullOrWhiteSpace(previewView))
         {
@@ -97,6 +108,28 @@ public partial class MainWindow : Window
         }
 
         ApplyLocalization();
+    }
+
+    private void HydrateExistingAutostartOptions()
+    {
+        _isInitializingOptions = true;
+        try
+        {
+            RunAtStartupCheck.IsChecked = WindowsAutostartManager.IsAutostartEnabled();
+            if (InstallEngine.TryReadExistingAutostartSettings(out bool startMinimized, out bool autoConnect))
+            {
+                StartMinimizedCheck.IsChecked = startMinimized;
+                AutoConnectDpiCheck.IsChecked = autoConnect;
+            }
+        }
+        catch
+        {
+            // Keep existing checkbox defaults if system query fails.
+        }
+        finally
+        {
+            _isInitializingOptions = false;
+        }
     }
 
     private void ProgressBarPreview()
@@ -188,6 +221,7 @@ public partial class MainWindow : Window
         AutomationProperties.SetName(InstallPathBox, _ru ? "Папка установки" : "Install folder");
         AutomationProperties.SetName(BrowsePathButton, _ru ? "Выбрать папку установки" : "Browse install folder");
         AutomationProperties.SetName(InstallProgressBar, _ru ? "Прогресс установки" : "Installation progress");
+        AutomationProperties.SetName(DoneDetailsTextBox, _ru ? "Подробности выполнения операции" : "Operation details");
         OptionsHeader.Text = _ru ? "ПАРАМЕТРЫ" : "OPTIONS";
         InstallVcCheck.Content = _ru ? "Установить VC++ x64 при отсутствии" : "Install VC++ x64 if missing";
         DesktopShortcutCheck.Content = _ru ? "Создать ярлык на Рабочем столе" : "Create Desktop shortcut";
@@ -195,9 +229,13 @@ public partial class MainWindow : Window
         RunAtStartupCheck.Content = _ru ? "Запускать вместе с Windows" : "Run at Windows startup";
         StartMinimizedCheck.Content = _ru ? "Запускать свёрнутым в трей" : "Start minimized to tray";
         AutoConnectDpiCheck.Content = _ru ? "Автоподключение DPI-обхода" : "Auto-connect DPI bypass";
-        AutostartOptionsHintText.Text = _ru
-            ? "Автозапуск выключен по умолчанию. Отметьте нужные пункты для тихой работы в фоне после перезагрузки ПК."
-            : "Autostart is disabled by default. Check these options for silent background operation after PC reboot.";
+        AutostartOptionsHintText.Text = _isUpdateMode
+            ? (_ru
+                ? "Обнаружена установленная копия: текущие параметры автозапуска загружены из системы и будут сохранены."
+                : "Existing installation detected: current autostart settings were loaded from the system and will be preserved.")
+            : (_ru
+                ? "Автозапуск выключен по умолчанию. Отметьте нужные пункты для тихой работы в фоне после перезагрузки ПК."
+                : "Autostart is disabled by default. Check these options for silent background operation after PC reboot.");
 
         UnsupportedTitle.Text = _ru ? "Операционная система не поддерживается" : "Unsupported Operating System";
         UnsupportedDetectedText.Text = _ru
@@ -315,7 +353,9 @@ public partial class MainWindow : Window
                 SecondaryFooterButton.Visibility = Visibility.Visible;
                 SecondaryFooterButtonText.Text = _ru ? "Отмена" : "Cancel";
                 PrimaryFooterButton.Visibility = Visibility.Visible;
-                PrimaryFooterButtonText.Text = _ru ? "Установить" : "Install";
+                PrimaryFooterButtonText.Text = _isUpdateMode
+                    ? (_ru ? "Обновить" : "Update")
+                    : (_ru ? "Установить" : "Install");
                 PrimaryFooterButton.Style = (Style)Application.Current.Resources["BrassPrimaryButtonStyle"];
                 PrimaryFooterButton.IsEnabled = ValidateCurrentPath();
                 AutomationProperties.SetName(SecondaryFooterButton, SecondaryFooterButtonText.Text);
@@ -370,14 +410,37 @@ public partial class MainWindow : Window
             DragMove();
     }
 
+    protected override void OnClosing(CancelEventArgs e)
+    {
+        if (_operationInProgress)
+        {
+            e.Cancel = true;
+            RequestCancelCurrentOperation();
+            return;
+        }
+        base.OnClosing(e);
+    }
+
+    private void RequestCancelCurrentOperation()
+    {
+        if (!_operationInProgress || _cts == null || _cts.IsCancellationRequested)
+            return;
+
+        SecondaryFooterButton.IsEnabled = false;
+        ProgressStatusText.Text = _ru
+            ? "Отмена установки и откат изменений..."
+            : "Cancelling installation and rolling back...";
+        RaiseLiveRegionChanged(ProgressStatusText);
+        _cts.Cancel();
+    }
+
     private void Window_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key != Key.Escape) return;
         e.Handled = true;
         if (_mode == ScreenMode.Progress)
         {
-            if (SecondaryFooterButton.IsEnabled)
-                _cts?.Cancel();
+            RequestCancelCurrentOperation();
             return;
         }
         Close();
@@ -393,13 +456,18 @@ public partial class MainWindow : Window
 
     private void CloseButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_operationInProgress)
+        {
+            RequestCancelCurrentOperation();
+            return;
+        }
         _cts?.Cancel();
         Close();
     }
 
     private void RunAtStartupCheck_Changed(object sender, RoutedEventArgs e)
     {
-        if (StartMinimizedCheck == null || AutoConnectDpiCheck == null)
+        if (_isInitializingOptions || StartMinimizedCheck == null || AutoConnectDpiCheck == null)
             return;
 
         if (RunAtStartupCheck.IsChecked == true &&
@@ -417,23 +485,35 @@ public partial class MainWindow : Window
             RefreshButtonsAndStatus();
     }
 
+    private static string FindNearestExistingDirectory(string path)
+    {
+        try
+        {
+            string? current = string.IsNullOrWhiteSpace(path) ? null : path.Trim();
+            while (!string.IsNullOrEmpty(current))
+            {
+                if (Directory.Exists(current))
+                    return current!;
+                string? parent = Path.GetDirectoryName(current!.TrimEnd('\\', '/'));
+                if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.OrdinalIgnoreCase))
+                    break;
+                current = parent;
+            }
+        }
+        catch { }
+        return InstallEngine.GetDefaultInstallDirectory();
+    }
+
     private void BrowsePathButton_Click(object sender, RoutedEventArgs e)
     {
         using var dlg = new System.Windows.Forms.FolderBrowserDialog
         {
             Description = _ru ? "Выберите папку установки Zapret Mirrly GUI" : "Select Zapret Mirrly GUI installation folder",
-            SelectedPath = Directory.Exists(InstallPathBox.Text) ? InstallPathBox.Text : InstallEngine.GetDefaultInstallDirectory()
+            SelectedPath = FindNearestExistingDirectory(InstallPathBox.Text)
         };
         if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dlg.SelectedPath))
         {
-            string chosen = dlg.SelectedPath.TrimEnd('\\', '/');
-            string leaf = Path.GetFileName(chosen);
-            if (!leaf.Equals("Zapret Mirrly GUI", StringComparison.OrdinalIgnoreCase) &&
-                !leaf.Equals("ZapretMirrlyGUI", StringComparison.OrdinalIgnoreCase))
-            {
-                chosen = Path.Combine(chosen, "Zapret Mirrly GUI");
-            }
-            InstallPathBox.Text = chosen;
+            InstallPathBox.Text = SystemChecks.AppendAppSubfolderIfNeeded(dlg.SelectedPath);
         }
     }
 
@@ -441,10 +521,80 @@ public partial class MainWindow : Window
     {
         if (_mode == ScreenMode.Progress)
         {
-            _cts?.Cancel();
+            RequestCancelCurrentOperation();
             return;
         }
         Close();
+    }
+
+    internal void ApplyDoneResult(InstallEngine.OperationResult result, bool isUninstall, string? targetPath = null)
+    {
+        _installSucceeded = result.Outcome == InstallEngine.OperationOutcome.Success;
+        _uninstalledDone = isUninstall;
+
+        if (!isUninstall)
+        {
+            switch (result.Outcome)
+            {
+                case InstallEngine.OperationOutcome.Success:
+                    DoneTitleText.Text = _isUpdateMode
+                        ? (_ru ? "Обновление завершено" : "Update completed")
+                        : (_ru ? "Установка завершена" : "Installation completed");
+                    DoneTitleText.Foreground = (Brush)Application.Current.Resources["SuccessBrush"];
+                    DoneBodyText.Text = !string.IsNullOrWhiteSpace(targetPath)
+                        ? (result.Message + "\n" + targetPath)
+                        : result.Message;
+                    break;
+
+                case InstallEngine.OperationOutcome.Cancelled:
+                    DoneTitleText.Text = _ru ? "Установка отменена" : "Installation cancelled";
+                    DoneTitleText.Foreground = (Brush)Application.Current.Resources["WarningBrush"];
+                    DoneBodyText.Text = result.Message;
+                    break;
+
+                default:
+                    DoneTitleText.Text = _ru ? "Ошибка установки" : "Installation failed";
+                    DoneTitleText.Foreground = (Brush)Application.Current.Resources["DangerBrush"];
+                    DoneBodyText.Text = result.Message;
+                    break;
+            }
+        }
+        else
+        {
+            switch (result.Outcome)
+            {
+                case InstallEngine.OperationOutcome.Success:
+                    DoneTitleText.Text = _ru ? "Удаление завершено" : "Uninstallation completed";
+                    DoneTitleText.Foreground = (Brush)Application.Current.Resources["SuccessBrush"];
+                    DoneBodyText.Text = result.Message;
+                    break;
+
+                case InstallEngine.OperationOutcome.PartialSuccess:
+                    DoneTitleText.Text = _ru ? "Удаление выполнено частично" : "Uninstallation incomplete";
+                    DoneTitleText.Foreground = (Brush)Application.Current.Resources["WarningBrush"];
+                    DoneBodyText.Text = result.Message;
+                    break;
+
+                default:
+                    DoneTitleText.Text = _ru ? "Ошибка удаления" : "Uninstallation failed";
+                    DoneTitleText.Foreground = (Brush)Application.Current.Resources["DangerBrush"];
+                    DoneBodyText.Text = result.Message;
+                    break;
+            }
+        }
+
+        if (result.Details != null && result.Details.Count > 0)
+        {
+            DoneDetailsTextBox.Text = string.Join(Environment.NewLine, result.Details);
+            DoneDetailsBorder.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            DoneDetailsTextBox.Text = "";
+            DoneDetailsBorder.Visibility = Visibility.Collapsed;
+        }
+
+        SwitchMode(ScreenMode.Done);
     }
 
     private async void PrimaryFooterButton_Click(object sender, RoutedEventArgs e)
@@ -490,8 +640,12 @@ public partial class MainWindow : Window
             if (!ValidateCurrentPath()) return;
 
             SwitchMode(ScreenMode.Progress);
-            ProgressTitleText.Text = _ru ? "Установка Zapret Mirrly GUI..." : "Installing Zapret Mirrly GUI...";
+            ProgressTitleText.Text = _isUpdateMode
+                ? (_ru ? "Обновление Zapret Mirrly GUI..." : "Updating Zapret Mirrly GUI...")
+                : (_ru ? "Установка Zapret Mirrly GUI..." : "Installing Zapret Mirrly GUI...");
+            SecondaryFooterButton.IsEnabled = true;
             _cts = new CancellationTokenSource();
+            _operationInProgress = true;
 
             var progress = new Progress<(string Status, double Progress)>(p =>
             {
@@ -503,29 +657,30 @@ public partial class MainWindow : Window
                     RaiseLiveRegionChanged(ProgressStatusText);
             });
 
-            var (ok, msg) = await InstallEngine.InstallAsync(
-                InstallPathBox.Text,
-                installVcRedistIfMissing: InstallVcCheck.IsChecked == true,
-                createDesktopShortcut: DesktopShortcutCheck.IsChecked == true,
-                createStartMenuShortcut: StartMenuShortcutCheck.IsChecked == true,
-                runAtStartup: RunAtStartupCheck.IsChecked == true,
-                ru: _ru,
-                progress,
-                _cts.Token,
-                startMinimizedToTray: StartMinimizedCheck.IsChecked == true,
-                autoConnectBypassOnStart: AutoConnectDpiCheck.IsChecked == true,
-                markAutostartOnboardingCompleted: true);
+            InstallEngine.OperationResult result;
+            try
+            {
+                result = await InstallEngine.InstallAsync(
+                    InstallPathBox.Text,
+                    installVcRedistIfMissing: InstallVcCheck.IsChecked == true,
+                    createDesktopShortcut: DesktopShortcutCheck.IsChecked == true,
+                    createStartMenuShortcut: StartMenuShortcutCheck.IsChecked == true,
+                    runAtStartup: RunAtStartupCheck.IsChecked == true,
+                    ru: _ru,
+                    progress,
+                    _cts.Token,
+                    startMinimizedToTray: StartMinimizedCheck.IsChecked == true,
+                    autoConnectBypassOnStart: AutoConnectDpiCheck.IsChecked == true,
+                    markAutostartOnboardingCompleted: true);
+            }
+            finally
+            {
+                _operationInProgress = false;
+                _cts?.Dispose();
+                _cts = null;
+            }
 
-            _installSucceeded = ok;
-            _uninstalledDone = false;
-            DoneTitleText.Text = ok
-                ? (_ru ? "Установка завершена" : "Installation completed")
-                : (_ru ? "Ошибка установки" : "Installation failed");
-            DoneTitleText.Foreground = (Brush)Application.Current.Resources[ok ? "SuccessBrush" : "DangerBrush"];
-            DoneBodyText.Text = ok
-                ? (msg + "\n" + InstallPathBox.Text.Trim())
-                : msg;
-            SwitchMode(ScreenMode.Done);
+            ApplyDoneResult(result, isUninstall: false, targetPath: InstallPathBox.Text.Trim());
             return;
         }
 
@@ -534,6 +689,7 @@ public partial class MainWindow : Window
             SwitchMode(ScreenMode.Progress);
             ProgressTitleText.Text = _ru ? "Удаление Zapret Mirrly GUI..." : "Uninstalling Zapret Mirrly GUI...";
             SecondaryFooterButton.IsEnabled = false;
+            _operationInProgress = true;
 
             var progress = new Progress<(string Status, double Progress)>(p =>
             {
@@ -545,20 +701,21 @@ public partial class MainWindow : Window
                     RaiseLiveRegionChanged(ProgressStatusText);
             });
 
-            var (ok, msg) = await InstallEngine.UninstallAsync(
-                _uninstallTargetDir ?? "",
-                removeUserData: RemoveUserDataCheck.IsChecked == true,
-                ru: _ru,
-                progress);
+            InstallEngine.OperationResult result;
+            try
+            {
+                result = await InstallEngine.UninstallAsync(
+                    _uninstallTargetDir ?? "",
+                    removeUserData: RemoveUserDataCheck.IsChecked == true,
+                    ru: _ru,
+                    progress);
+            }
+            finally
+            {
+                _operationInProgress = false;
+            }
 
-            _installSucceeded = ok;
-            _uninstalledDone = true;
-            DoneTitleText.Text = ok
-                ? (_ru ? "Удаление завершено" : "Uninstallation completed")
-                : (_ru ? "Ошибка удаления" : "Uninstallation failed");
-            DoneTitleText.Foreground = (Brush)Application.Current.Resources[ok ? "SuccessBrush" : "DangerBrush"];
-            DoneBodyText.Text = msg;
-            SwitchMode(ScreenMode.Done);
+            ApplyDoneResult(result, isUninstall: true);
         }
     }
 }

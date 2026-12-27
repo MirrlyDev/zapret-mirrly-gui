@@ -211,12 +211,32 @@
                         </StackPanel>
                     </Border>
 
-                    <!-- VIEW 4: Complete / Error -->
+        <!-- VIEW 4: Complete / Error -->
                     <Border x:Name="DoneView" Visibility="Collapsed" Background="#181A1F" BorderBrush="#282B33" BorderThickness="1" CornerRadius="12" Padding="24" VerticalAlignment="Center">
                         <StackPanel>
                             <TextBlock x:Name="DoneTitleText" Text="Установка завершена" FontSize="19" FontWeight="SemiBold" Foreground="#34D399" Margin="0,0,0,8"
                                        AutomationProperties.LiveSetting="Assertive" />
-                            <TextBlock x:Name="DoneBodyText" FontSize="13" Foreground="#DDE1E8" TextWrapping="Wrap" LineHeight="20" Margin="0,0,0,14" />
+                            <TextBlock x:Name="DoneBodyText" FontSize="13" Foreground="#DDE1E8" TextWrapping="Wrap" LineHeight="20" Margin="0,0,0,12" />
+                            <Border x:Name="DoneDetailsBorder"
+                                    Visibility="Collapsed"
+                                    Background="#121316"
+                                    BorderBrush="#2E323B"
+                                    BorderThickness="1"
+                                    CornerRadius="8"
+                                    Padding="10,8"
+                                    Margin="0,0,0,12">
+                                <TextBox x:Name="DoneDetailsTextBox"
+                                         IsReadOnly="True"
+                                         TextWrapping="Wrap"
+                                         MaxHeight="170"
+                                         VerticalScrollBarVisibility="Auto"
+                                         Background="Transparent"
+                                         BorderThickness="0"
+                                         Foreground="#DDE1E8"
+                                         FontFamily="Consolas"
+                                         FontSize="11.5"
+                                         AutomationProperties.Name="Подробности выполнения операции" />
+                            </Border>
                             <CheckBox x:Name="LaunchAfterFinishCheck" Style="{StaticResource MirrlyCheckBoxStyle}" IsChecked="True"
                                       Content="Запустить Zapret Mirrly GUI сразу после закрытия установщика" />
                         </StackPanel>
