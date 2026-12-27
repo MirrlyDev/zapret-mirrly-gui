@@ -28,6 +28,7 @@
                           x:Name="ListsSidebarListView"
                           ItemsSource="{x:Bind ViewModel.ListMetadata, Mode=OneWay}"
                           SelectedItem="{x:Bind ViewModel.ActiveItem, Mode=TwoWay}"
+                          IsEnabled="{x:Bind ViewModel.CanSwitchOrReload, Mode=OneWay}"
                           SelectionMode="Single">
                     <ListView.Resources>
                         <ResourceDictionary>
@@ -110,7 +111,7 @@
                     <Button x:Name="FindNextButton" Click="FindNextButton_Click" services:MotionBehavior.PressScale="True" Style="{StaticResource SecondaryActionButtonStyle}" Height="32" ToolTipService.ToolTip="Перейти к первому совпадению" AutomationProperties.Name="Перейти к первому совпадению">
                         <FontIcon Glyph="&#xE721;" FontSize="12.5" AutomationProperties.AccessibilityView="Raw" />
                     </Button>
-                    <Button x:Name="ReloadListsButton" Command="{x:Bind ViewModel.ReloadListsCommand}" services:MotionBehavior.PressScale="True" Style="{StaticResource SecondaryActionButtonStyle}" Height="32" ToolTipService.ToolTip="Перечитать списки с диска" AutomationProperties.Name="Перечитать списки с диска">
+                    <Button x:Name="ReloadListsButton" Command="{x:Bind ViewModel.ReloadListsCommand}" IsEnabled="{x:Bind ViewModel.CanSwitchOrReload, Mode=OneWay}" services:MotionBehavior.PressScale="True" Style="{StaticResource SecondaryActionButtonStyle}" Height="32" ToolTipService.ToolTip="Перечитать списки с диска" AutomationProperties.Name="Перечитать списки с диска">
                         <FontIcon Glyph="&#xE72C;" FontSize="12.5" AutomationProperties.AccessibilityView="Raw" />
                     </Button>
                     <Button x:Name="OpenListsDirButton" Command="{x:Bind ViewModel.OpenListsFolderCommand}" services:MotionBehavior.PressScale="True" Style="{StaticResource SecondaryActionButtonStyle}" Height="32" ToolTipService.ToolTip="Открыть папку lists" AutomationProperties.Name="Открыть папку lists">
@@ -125,6 +126,7 @@
                     <TextBox x:Name="ListEditorTextBox"
                              Visibility="{x:Bind ViewModel.NormalEditorVisibility, Mode=OneWay}"
                              Text="{x:Bind ViewModel.EditorText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             IsReadOnly="{x:Bind ViewModel.IsEditorReadOnly, Mode=OneWay}"
                              AcceptsReturn="True"
                              TextWrapping="NoWrap"
                              IsSpellCheckEnabled="False"
@@ -149,6 +151,7 @@
                             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                                 <TextBox x:Name="QuickAddEntryTextBox"
                                          Grid.Column="0"
+                                         IsEnabled="{x:Bind ViewModel.CanEditLargeList, Mode=OneWay}"
                                          Style="{StaticResource MirrlyTextBoxStyle}"
                                          IsSpellCheckEnabled="False"
                                          IsTextPredictionEnabled="False"
@@ -157,6 +160,7 @@
                                          AutomationProperties.Name="Добавить домен или IP в список" />
                                 <Button x:Name="QuickAddEntryButton"
                                         Grid.Column="1"
+                                        IsEnabled="{x:Bind ViewModel.CanEditLargeList, Mode=OneWay}"
                                         Click="QuickAddEntryButton_Click"
                                         services:MotionBehavior.PressScale="True"
                                         Style="{StaticResource SecondaryActionButtonStyle}"
@@ -178,6 +182,7 @@
                         <Grid Grid.Row="1">
                             <ListView x:Name="LargeListView"
                                       ItemsSource="{x:Bind ViewModel.DisplayedLargeRows, Mode=OneWay}"
+                                      IsEnabled="{x:Bind ViewModel.CanEditLargeList, Mode=OneWay}"
                                       SelectionMode="Single"
                                       IsItemClickEnabled="False"
                                       ScrollViewer.VerticalScrollMode="Enabled"
@@ -307,6 +312,69 @@
                             </Grid>
                         </Border>
                     </Grid>
+
+                    <Border x:Name="LoadErrorPanel"
+                            Visibility="{x:Bind ViewModel.LoadErrorVisibility, Mode=OneWay}"
+                            Background="{ThemeResource StatusDangerBgBrush}"
+                            BorderBrush="{ThemeResource StatusDangerBorderBrush}"
+                            BorderThickness="1"
+                            CornerRadius="8"
+                            Padding="24"
+                            Margin="16"
+                            MaxWidth="560"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Center">
+                        <StackPanel Spacing="12">
+                            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                <FontIcon Glyph="&#xE783;" FontSize="20" Foreground="{ThemeResource StatusDangerBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                <TextBlock x:Name="LoadErrorTitleTextBlock"
+                                           Text="{x:Bind ViewModel.ActiveLoadErrorTitle, Mode=OneWay}"
+                                           FontSize="15"
+                                           FontWeight="SemiBold"
+                                           Foreground="{ThemeResource TextPrimaryBrush}"
+                                           TextWrapping="Wrap" />
+                            </StackPanel>
+
+                            <Border Background="{ThemeResource ConsoleBackgroundBrush}"
+                                    BorderBrush="{ThemeResource StatusDangerBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="6"
+                                    Padding="12,8">
+                                <TextBlock x:Name="LoadErrorMessageTextBlock"
+                                           Text="{x:Bind ViewModel.ActiveLoadErrorMessage, Mode=OneWay}"
+                                           FontFamily="Consolas"
+                                           FontSize="12"
+                                           Foreground="{ThemeResource StatusDangerBrush}"
+                                           TextWrapping="Wrap"
+                                           IsTextSelectionEnabled="True"
+                                           AutomationProperties.LiveSetting="Assertive" />
+                            </Border>
+
+                            <TextBlock x:Name="LoadErrorHintTextBlock"
+                                       Text="{x:Bind ViewModel.ActiveLoadErrorHint, Mode=OneWay}"
+                                       Style="{StaticResource MirrlyTextSmallStyle}"
+                                       Foreground="{ThemeResource TextSecondaryBrush}"
+                                       TextWrapping="Wrap" />
+
+                            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,4,0,0">
+                                <Button x:Name="RetryLoadButton"
+                                        Command="{x:Bind ViewModel.RetryLoadActiveFileCommand}"
+                                        IsEnabled="{x:Bind ViewModel.CanSwitchOrReload, Mode=OneWay}"
+                                        services:MotionBehavior.PressScale="True"
+                                        Style="{StaticResource SecondaryActionButtonStyle}"
+                                        Height="34">
+                                    <TextBlock Text="{x:Bind ViewModel.RetryLoadButtonText, Mode=OneWay}" />
+                                </Button>
+                                <Button x:Name="OpenListsDirFromErrorButton"
+                                        Command="{x:Bind ViewModel.OpenListsFolderCommand}"
+                                        services:MotionBehavior.PressScale="True"
+                                        Style="{StaticResource SecondaryActionButtonStyle}"
+                                        Height="34">
+                                    <TextBlock Text="Папка lists" />
+                                </Button>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
                 </Grid>
             </Border>
 
@@ -324,7 +392,7 @@
                 <Button Grid.Column="2"
                         x:Name="RevertButton"
                         Command="{x:Bind ViewModel.ResetCurrentFileCommand}"
-                        IsEnabled="{x:Bind ViewModel.IsModified, Mode=OneWay}"
+                        IsEnabled="{x:Bind ViewModel.CanRevert, Mode=OneWay}"
                         services:MotionBehavior.PressScale="True"
                         Style="{StaticResource SecondaryActionButtonStyle}"
                         Height="34">
@@ -334,6 +402,7 @@
                 <Button Grid.Column="3"
                         x:Name="SaveChangesButton"
                         Click="SaveChangesButton_Click"
+                        IsEnabled="{x:Bind ViewModel.CanSave, Mode=OneWay}"
                         services:MotionBehavior.PressScale="True"
                         Style="{StaticResource PremiumAccentButtonStyle}"
                         Height="34">

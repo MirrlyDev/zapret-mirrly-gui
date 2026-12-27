@@ -43,6 +43,9 @@ public partial class ListsViewModel : ObservableObject
     private readonly Dictionary<string, List<string>> _largeFileBuffers = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, int> _largeNonEmptyCount = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _modifiedLargeFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> _loadErrors = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, long> _contentRevision = new(StringComparer.OrdinalIgnoreCase);
+    private long _revisionCounter = 0;
 
     private List<string> _allLargeLines = new();
     private List<int>? _filteredLargeIndices;
@@ -113,6 +116,77 @@ public partial class ListsViewModel : ObservableObject
     [ObservableProperty]
     private Visibility _largeListLoadingVisibility = Visibility.Collapsed;
 
+    [ObservableProperty]
+    private bool _hasActiveLoadError = false;
+
+    [ObservableProperty]
+    private Visibility _loadErrorVisibility = Visibility.Collapsed;
+
+    [ObservableProperty]
+    private string _activeLoadErrorTitle = "";
+
+    [ObservableProperty]
+    private string _activeLoadErrorMessage = "";
+
+    [ObservableProperty]
+    private string _activeLoadErrorHint = "";
+
+    [ObservableProperty]
+    private string _retryLoadButtonText = "";
+
+    [ObservableProperty]
+    private bool _isSaving = false;
+
+    [ObservableProperty]
+    private bool _isEditorReadOnly = false;
+
+    [ObservableProperty]
+    private bool _canEditLargeList = false;
+
+    [ObservableProperty]
+    private bool _canSwitchOrReload = true;
+
+    [ObservableProperty]
+    private bool _canRevert = false;
+
+    [ObservableProperty]
+    private bool _canSave = true;
+
+    public bool HasLoadError(string fileName) => _loadErrors.ContainsKey(fileName);
+
+    private void BumpRevision(string fileName) => _contentRevision[fileName] = ++_revisionCounter;
+
+    private void UpdateInteractionStates()
+    {
+        IsEditorReadOnly = IsSaving || HasActiveLoadError;
+        CanEditLargeList = IsLargeListMode && !IsSaving && !IsLoadingLargeList && !HasActiveLoadError;
+        CanSwitchOrReload = !IsSaving;
+        CanRevert = IsModified && !IsSaving && !HasActiveLoadError;
+        CanSave = !IsSaving && !IsLoadingLargeList && !HasActiveLoadError;
+    }
+
+    private void ApplyActiveLoadErrorUi(string errorMessage)
+    {
+        HasActiveLoadError = true;
+        LoadErrorVisibility = Visibility.Visible;
+        NormalEditorVisibility = Visibility.Collapsed;
+        LargeEditorVisibility = Visibility.Collapsed;
+        IsLargeListMode = false;
+        IsLoadingLargeList = false;
+        LargeListLoadingVisibility = Visibility.Collapsed;
+
+        ActiveLoadErrorTitle = LocalizationService.T("Не удалось загрузить файл списка", "Failed to load list file");
+        ActiveLoadErrorMessage = errorMessage;
+        ActiveLoadErrorHint = LocalizationService.T(
+            "Файл может быть занят другой программой или недоступен для чтения. Сохранение для этого списка заблокировано, чтобы не повредить исходный файл.",
+            "The file may be locked by another program or unreadable. Saving is blocked for this list to protect the original file.");
+        RetryLoadButtonText = LocalizationService.T("Повторить загрузку", "Retry loading");
+
+        SearchMatchInfo = "";
+        StatusInfo = LocalizationService.T($"Ошибка загрузки: {errorMessage}", $"Load error: {errorMessage}");
+        UpdateInteractionStates();
+    }
+
     public bool HasAnyModified => _listMetadata.Any(IsItemModified);
 
     public List<ListMetadataItem> ListMetadata => _listMetadata;
@@ -154,6 +228,11 @@ public partial class ListsViewModel : ObservableObject
         {
             LargeListNotice = LocalizationService.T("Виртуализация (500/стр.)", "Virtualized (500/page)");
             LargePageInfo = LocalizationService.T($"Стр. {CurrentLargePage} / {TotalLargePages}", $"Page {CurrentLargePage} / {TotalLargePages}");
+        }
+        if (HasActiveLoadError && ActiveItem != null && _loadErrors.TryGetValue(ActiveItem.FileName, out var err))
+        {
+            ApplyActiveLoadErrorUi(err);
+            return;
         }
         UpdateSearchMatchInfo();
         UpdateStatusInfo();
@@ -221,6 +300,7 @@ public partial class ListsViewModel : ObservableObject
 
     public void ReloadFromDisk()
     {
+        if (IsSaving) return;
         LoadAllFilesFromDisk();
         if (ActiveItem != null)
         {
@@ -230,6 +310,9 @@ public partial class ListsViewModel : ObservableObject
 
     private bool IsItemModified(ListMetadataItem item)
     {
+        if (_loadErrors.ContainsKey(item.FileName))
+            return false;
+
         if (_isLargeFileOnDisk.GetValueOrDefault(item.FileName, false) ||
             _largeFileBuffers.ContainsKey(item.FileName))
         {
@@ -246,12 +329,73 @@ public partial class ListsViewModel : ObservableObject
         return _listMetadata.Count(IsItemModified);
     }
 
+    private void LoadSingleItemFromDisk(ListMetadataItem item, string listsDir)
+    {
+        _loadErrors.Remove(item.FileName);
+        _largeFileBuffers.Remove(item.FileName);
+        _largeNonEmptyCount.Remove(item.FileName);
+        _modifiedLargeFiles.Remove(item.FileName);
+
+        var filePath = Path.Combine(listsDir, item.FileName);
+        string content;
+
+        try
+        {
+            if (File.Exists(filePath))
+            {
+                long fileSize = new FileInfo(filePath).Length;
+                _diskFileSizes[item.FileName] = fileSize;
+
+                if (fileSize > LargeListCharThreshold)
+                {
+                    // Defer reading multi-megabyte (e.g. 1M-line) lists until selected, on a background thread.
+                    _isLargeFileOnDisk[item.FileName] = true;
+                    _originalContent[item.FileName] = "";
+                    _bufferedContent[item.FileName] = "";
+                    BumpRevision(item.FileName);
+                    return;
+                }
+
+                _isLargeFileOnDisk[item.FileName] = false;
+                ListFileHelper.RepairFileIfCorrupted(filePath);
+                content = ListFileHelper.ReadNormalizedText(filePath);
+                _diskFileSizes[item.FileName] = new FileInfo(filePath).Length;
+            }
+            else
+            {
+                _isLargeFileOnDisk[item.FileName] = false;
+                ListFileHelper.WriteNormalizedText(filePath, item.DefaultValue);
+                content = ListFileHelper.NormalizeLineEndingsToLf(item.DefaultValue);
+                _diskFileSizes[item.FileName] = File.Exists(filePath) ? new FileInfo(filePath).Length : 0;
+            }
+        }
+        catch (Exception ex)
+        {
+            _isLargeFileOnDisk[item.FileName] = false;
+            _diskFileSizes[item.FileName] = 0;
+            _originalContent.Remove(item.FileName);
+            _bufferedContent.Remove(item.FileName);
+            _loadErrors[item.FileName] = ex.Message;
+            BumpRevision(item.FileName);
+            return;
+        }
+
+        _originalContent[item.FileName] = content;
+        _bufferedContent[item.FileName] = content;
+        BumpRevision(item.FileName);
+    }
+
     private void LoadAllFilesFromDisk()
     {
+        if (IsSaving) return;
+
         PresetManager.EnsureUserListsExist();
         var listsDir = ZapretService.FindListsDirectory();
         Directory.CreateDirectory(listsDir);
 
+        _loadErrors.Clear();
+        _originalContent.Clear();
+        _bufferedContent.Clear();
         _largeFileBuffers.Clear();
         _largeNonEmptyCount.Clear();
         _modifiedLargeFiles.Clear();
@@ -259,51 +403,12 @@ public partial class ListsViewModel : ObservableObject
 
         foreach (var item in _listMetadata)
         {
-            var filePath = Path.Combine(listsDir, item.FileName);
-            string content = "";
-
-            try
-            {
-                if (File.Exists(filePath))
-                {
-                    long fileSize = new FileInfo(filePath).Length;
-                    _diskFileSizes[item.FileName] = fileSize;
-
-                    if (fileSize > LargeListCharThreshold)
-                    {
-                        // Defer reading multi-megabyte (e.g. 1M-line) lists until selected, on a background thread.
-                        _isLargeFileOnDisk[item.FileName] = true;
-                        _originalContent[item.FileName] = "";
-                        _bufferedContent[item.FileName] = "";
-                        continue;
-                    }
-
-                    _isLargeFileOnDisk[item.FileName] = false;
-                    ListFileHelper.RepairFileIfCorrupted(filePath);
-                    content = ListFileHelper.ReadNormalizedText(filePath);
-                    _diskFileSizes[item.FileName] = new FileInfo(filePath).Length;
-                }
-                else
-                {
-                    _isLargeFileOnDisk[item.FileName] = false;
-                    ListFileHelper.WriteNormalizedText(filePath, item.DefaultValue);
-                    content = ListFileHelper.NormalizeLineEndingsToLf(item.DefaultValue);
-                    _diskFileSizes[item.FileName] = File.Exists(filePath) ? new FileInfo(filePath).Length : 0;
-                }
-            }
-            catch (Exception ex)
-            {
-                _isLargeFileOnDisk[item.FileName] = false;
-                content = $"Ошибка загрузки файла:\n{ex.Message}";
-                _diskFileSizes[item.FileName] = 0;
-            }
-
-            _originalContent[item.FileName] = content;
-            _bufferedContent[item.FileName] = content;
+            LoadSingleItemFromDisk(item, listsDir);
         }
 
         ModifiedFilesCount = 0;
         IsModified = false;
+        UpdateInteractionStates();
     }
 
     private static List<string> ParseLinesFromNormalized(string content, out int nonEmptyCount)
@@ -361,6 +466,38 @@ public partial class ListsViewModel : ObservableObject
         ActiveFileName = value.FileName;
         ActiveDescription = value.Description;
 
+        if (_loadErrors.TryGetValue(value.FileName, out var loadErr))
+        {
+            _suppressEditorChange = true;
+            try
+            {
+                EditorText = "";
+                _allLargeLines = new List<string>();
+                _filteredLargeIndices = null;
+                DisplayedLargeRows = Array.Empty<LargeListRow>();
+                LargeListNotice = "";
+                LargePageInfo = "";
+                CurrentLargePage = 1;
+                TotalLargePages = 1;
+                CanGoPrevLargePage = false;
+                CanGoNextLargePage = false;
+            }
+            finally
+            {
+                _suppressEditorChange = false;
+            }
+
+            ApplyActiveLoadErrorUi(loadErr);
+            IsModified = false;
+            ModifiedFilesCount = CountModifiedFiles();
+            UpdateInteractionStates();
+            return;
+        }
+
+        HasActiveLoadError = false;
+        LoadErrorVisibility = Visibility.Collapsed;
+        ActiveLoadErrorMessage = "";
+
         string smallContent = _bufferedContent.GetValueOrDefault(value.FileName, "");
         bool useLarge = _isLargeFileOnDisk.GetValueOrDefault(value.FileName, false) ||
                         _largeFileBuffers.ContainsKey(value.FileName) ||
@@ -383,6 +520,7 @@ public partial class ListsViewModel : ObservableObject
                     IsLoadingLargeList = false;
                     LargeListLoadingVisibility = Visibility.Collapsed;
                     ApplyLoadedLargeLines(cachedLines);
+                    UpdateInteractionStates();
                     return;
                 }
 
@@ -403,6 +541,7 @@ public partial class ListsViewModel : ObservableObject
                 IsLoadingLargeList = false;
                 LargeListLoadingVisibility = Visibility.Collapsed;
                 ApplyLoadedLargeLines(parsed);
+                UpdateInteractionStates();
                 return;
             }
             else
@@ -430,6 +569,7 @@ public partial class ListsViewModel : ObservableObject
         ModifiedFilesCount = CountModifiedFiles();
         UpdateSearchMatchInfo();
         UpdateStatusInfo();
+        UpdateInteractionStates();
     }
 
     private async void StartLoadLargeFileAsync(ListMetadataItem item)
@@ -449,6 +589,7 @@ public partial class ListsViewModel : ObservableObject
         LargeListLoadingVisibility = Visibility.Visible;
         SearchMatchInfo = "";
         StatusInfo = LocalizationService.T("Загрузка большого списка...", "Loading large list...");
+        UpdateInteractionStates();
 
         var filePath = Path.Combine(ZapretService.FindListsDirectory(), item.FileName);
 
@@ -467,6 +608,7 @@ public partial class ListsViewModel : ObservableObject
             if (cts.IsCancellationRequested || !ReferenceEquals(ActiveItem, item))
                 return;
 
+            _loadErrors.Remove(item.FileName);
             _largeFileBuffers[item.FileName] = result.lines;
             _largeNonEmptyCount[item.FileName] = result.nonEmpty;
             _diskFileSizes[item.FileName] = result.size;
@@ -474,6 +616,7 @@ public partial class ListsViewModel : ObservableObject
             IsLoadingLargeList = false;
             LargeListLoadingVisibility = Visibility.Collapsed;
             ApplyLoadedLargeLines(result.lines);
+            UpdateInteractionStates();
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -481,9 +624,16 @@ public partial class ListsViewModel : ObservableObject
             if (cts.IsCancellationRequested || !ReferenceEquals(ActiveItem, item))
                 return;
 
-            IsLoadingLargeList = false;
-            LargeListLoadingVisibility = Visibility.Collapsed;
-            StatusInfo = LocalizationService.T($"Ошибка загрузки: {ex.Message}", $"Load error: {ex.Message}");
+            _loadErrors[item.FileName] = ex.Message;
+            _largeFileBuffers.Remove(item.FileName);
+            _largeNonEmptyCount.Remove(item.FileName);
+            _modifiedLargeFiles.Remove(item.FileName);
+            _diskFileSizes[item.FileName] = 0;
+
+            ApplyActiveLoadErrorUi(ex.Message);
+            IsModified = false;
+            ModifiedFilesCount = CountModifiedFiles();
+            UpdateInteractionStates();
         }
     }
 
@@ -542,6 +692,7 @@ public partial class ListsViewModel : ObservableObject
         ModifiedFilesCount = CountModifiedFiles();
         UpdateSearchMatchInfo();
         UpdateStatusInfo();
+        UpdateInteractionStates();
     }
 
     [RelayCommand]
@@ -578,17 +729,19 @@ public partial class ListsViewModel : ObservableObject
 
     partial void OnEditorTextChanged(string value)
     {
-        if (_suppressEditorChange || ActiveItem == null || IsLargeListMode)
+        if (_suppressEditorChange || ActiveItem == null || IsLargeListMode || HasActiveLoadError || IsSaving)
             return;
 
         string normalized = ListFileHelper.NormalizeLineEndingsToLf(value);
         _bufferedContent[ActiveItem.FileName] = normalized;
+        BumpRevision(ActiveItem.FileName);
 
         IsModified = IsItemModified(ActiveItem);
         ModifiedFilesCount = CountModifiedFiles();
 
         UpdateSearchMatchInfo();
         UpdateStatusInfo();
+        UpdateInteractionStates();
     }
 
     partial void OnSearchQueryChanged(string value)
@@ -654,7 +807,7 @@ public partial class ListsViewModel : ObservableObject
 
     private void UpdateSearchMatchInfo()
     {
-        if (string.IsNullOrWhiteSpace(SearchQuery))
+        if (HasActiveLoadError || string.IsNullOrWhiteSpace(SearchQuery))
         {
             SearchMatchInfo = "";
             return;
@@ -671,7 +824,7 @@ public partial class ListsViewModel : ObservableObject
     public int FindMatchIndex(int startOffset, out int length)
     {
         length = 0;
-        if (IsLargeListMode || string.IsNullOrWhiteSpace(SearchQuery))
+        if (HasActiveLoadError || IsLargeListMode || string.IsNullOrWhiteSpace(SearchQuery))
             return -1;
 
         string q = SearchQuery.Trim();
@@ -691,7 +844,7 @@ public partial class ListsViewModel : ObservableObject
 
     public LargeListRow? AddLargeListEntries(string? rawInput)
     {
-        if (!IsLargeListMode || IsLoadingLargeList || ActiveItem == null || string.IsNullOrWhiteSpace(rawInput))
+        if (!CanEditLargeList || ActiveItem == null || string.IsNullOrWhiteSpace(rawInput))
             return null;
 
         string normalized = ListFileHelper.NormalizeLineEndingsToLf(rawInput);
@@ -722,6 +875,7 @@ public partial class ListsViewModel : ObservableObject
             return null;
 
         _modifiedLargeFiles.Add(ActiveItem.FileName);
+        BumpRevision(ActiveItem.FileName);
         CurrentLargePage = int.MaxValue;
         RenderCurrentLargePage();
 
@@ -730,7 +884,7 @@ public partial class ListsViewModel : ObservableObject
 
     public void DeleteLargeListRow(int sourceIndex)
     {
-        if (!IsLargeListMode || IsLoadingLargeList || ActiveItem == null)
+        if (!CanEditLargeList || ActiveItem == null)
             return;
         if (sourceIndex < 0 || sourceIndex >= _allLargeLines.Count)
             return;
@@ -763,12 +917,19 @@ public partial class ListsViewModel : ObservableObject
         }
 
         _modifiedLargeFiles.Add(ActiveItem.FileName);
+        BumpRevision(ActiveItem.FileName);
         RenderCurrentLargePage();
     }
 
     private void UpdateStatusInfo()
     {
         if (ActiveItem == null) return;
+
+        if (_loadErrors.TryGetValue(ActiveItem.FileName, out var loadErr))
+        {
+            StatusInfo = LocalizationService.T($"Ошибка загрузки: {loadErr}", $"Load error: {loadErr}");
+            return;
+        }
 
         int lineCount = IsLargeListMode
             ? _largeNonEmptyCount.GetValueOrDefault(ActiveItem.FileName, _allLargeLines.Count)
@@ -807,28 +968,49 @@ public partial class ListsViewModel : ObservableObject
 
     public async Task<(bool Success, int SavedCount, string BannerMessage)> SaveAndApplyAsync()
     {
-        if (ActiveItem == null)
+        if (IsSaving)
+        {
+            return (false, 0, LocalizationService.T("Сохранение уже выполняется...", "Save is already in progress..."));
+        }
+
+        var activeItemAtStart = ActiveItem;
+        if (activeItemAtStart == null)
         {
             return (false, 0, LocalizationService.T("Список не выбран", "No list selected"));
         }
 
-        var itemsToSave = _listMetadata.Where(IsItemModified).ToList();
-        if (itemsToSave.Count == 0)
+        if (HasLoadError(activeItemAtStart.FileName))
         {
-            itemsToSave.Add(ActiveItem);
+            return (false, 0, LocalizationService.T(
+                $"Сохранение заблокировано: файл {activeItemAtStart.FileName} не загружен",
+                $"Save blocked: file {activeItemAtStart.FileName} failed to load"));
+        }
+
+        var itemsToSave = _listMetadata
+            .Where(item => !HasLoadError(item.FileName) && IsItemModified(item))
+            .ToList();
+        if (itemsToSave.Count == 0 && !HasLoadError(activeItemAtStart.FileName))
+        {
+            itemsToSave.Add(activeItemAtStart);
         }
 
         var listsDir = ZapretService.FindListsDirectory();
         int savedCount = 0;
+        bool saveFailed = false;
+
+        IsSaving = true;
+        UpdateInteractionStates();
+        StatusInfo = LocalizationService.T("Сохранение списка...", "Saving list...");
 
         try
         {
-            var writeJobs = new List<(ListMetadataItem Item, bool IsLarge, List<string>? LargeLines, string? CleanLf)>(itemsToSave.Count);
+            var writeJobs = new List<(ListMetadataItem Item, bool IsLarge, List<string>? LargeLines, string? CleanLf, long SnapshotRevision)>(itemsToSave.Count);
             foreach (var item in itemsToSave)
             {
+                long snapshotRev = _contentRevision.GetValueOrDefault(item.FileName, 0);
                 if (_largeFileBuffers.TryGetValue(item.FileName, out var largeLines))
                 {
-                    writeJobs.Add((item, true, largeLines.ToList(), null));
+                    writeJobs.Add((item, true, largeLines.ToList(), null, snapshotRev));
                 }
                 else if (_isLargeFileOnDisk.GetValueOrDefault(item.FileName, false))
                 {
@@ -839,7 +1021,7 @@ public partial class ListsViewModel : ObservableObject
                 {
                     var rawContent = _bufferedContent.GetValueOrDefault(item.FileName, "");
                     var cleanLf = ListFileHelper.NormalizeLineEndingsToLf(rawContent);
-                    writeJobs.Add((item, false, null, cleanLf));
+                    writeJobs.Add((item, false, null, cleanLf, snapshotRev));
                 }
             }
 
@@ -848,7 +1030,7 @@ public partial class ListsViewModel : ObservableObject
                 var savedResults = await Task.Run(() =>
                 {
                     Directory.CreateDirectory(listsDir);
-                    var results = new List<(ListMetadataItem Item, bool IsLarge, string? CleanLf, long SizeBytes)>(writeJobs.Count);
+                    var results = new List<(ListMetadataItem Item, bool IsLarge, string? CleanLf, long SizeBytes, long SnapshotRevision)>(writeJobs.Count);
                     foreach (var job in writeJobs)
                     {
                         var filePath = Path.Combine(listsDir, job.Item.FileName);
@@ -862,72 +1044,105 @@ public partial class ListsViewModel : ObservableObject
                         }
 
                         long len = File.Exists(filePath) ? new FileInfo(filePath).Length : 0;
-                        results.Add((job.Item, job.IsLarge, job.CleanLf, len));
+                        results.Add((job.Item, job.IsLarge, job.CleanLf, len, job.SnapshotRevision));
                     }
                     return results;
                 });
 
                 foreach (var res in savedResults)
                 {
-                    _diskFileSizes[res.Item.FileName] = res.SizeBytes;
+                    bool editedDuringSave = _contentRevision.GetValueOrDefault(res.Item.FileName, 0) != res.SnapshotRevision;
+                    if (!editedDuringSave)
+                    {
+                        _diskFileSizes[res.Item.FileName] = res.SizeBytes;
+                    }
+
                     if (res.IsLarge)
                     {
-                        _modifiedLargeFiles.Remove(res.Item.FileName);
+                        if (!editedDuringSave)
+                        {
+                            _modifiedLargeFiles.Remove(res.Item.FileName);
+                        }
                         _isLargeFileOnDisk[res.Item.FileName] = res.SizeBytes > LargeListCharThreshold;
                     }
                     else
                     {
-                        _bufferedContent[res.Item.FileName] = res.CleanLf ?? "";
                         _originalContent[res.Item.FileName] = res.CleanLf ?? "";
+                        if (!editedDuringSave)
+                        {
+                            _bufferedContent[res.Item.FileName] = res.CleanLf ?? "";
+                        }
                     }
                     savedCount++;
                 }
             }
 
-            IsModified = IsItemModified(ActiveItem);
-            ModifiedFilesCount = CountModifiedFiles();
-            UpdateStatusInfo();
+            var applyRes = await Task.Run(() => ZapretService.ApplyListChangesToActiveBypass());
+            if (!string.IsNullOrEmpty(applyRes.Error))
+            {
+                saveFailed = true;
+                StatusInfo = applyRes.Error;
+                return (false, savedCount, applyRes.Error);
+            }
+
+            string msg;
+            if (applyRes.LocalRestarted || applyRes.ServiceRestarted)
+            {
+                msg = savedCount > 1
+                    ? LocalizationService.T($"Сохранено списков: {savedCount}, правила применены", $"Saved {savedCount} lists and applied rules")
+                    : LocalizationService.T($"Файл {activeItemAtStart.FileName} сохранён и применён", $"File {activeItemAtStart.FileName} saved and applied");
+            }
+            else if (applyRes.ServiceSynced)
+            {
+                msg = savedCount > 1
+                    ? LocalizationService.T($"Сохранено списков: {savedCount}, служба синхронизирована", $"Saved {savedCount} lists and synced service")
+                    : LocalizationService.T($"Файл {activeItemAtStart.FileName} сохранён и синхронизирован", $"File {activeItemAtStart.FileName} saved and synced");
+            }
+            else
+            {
+                msg = savedCount > 1
+                    ? LocalizationService.T($"Сохранено списков: {savedCount}", $"Saved {savedCount} lists")
+                    : LocalizationService.T($"Файл {activeItemAtStart.FileName} сохранён", $"File {activeItemAtStart.FileName} saved");
+            }
+
+            return (true, savedCount, msg);
         }
         catch (Exception ex)
         {
+            saveFailed = true;
             string errMsg = LocalizationService.T($"Ошибка сохранения: {ex.Message}", $"Save error: {ex.Message}");
             StatusInfo = errMsg;
             return (false, savedCount, errMsg);
         }
+        finally
+        {
+            IsSaving = false;
+            if (ActiveItem != null)
+            {
+                IsModified = IsItemModified(ActiveItem);
+            }
+            ModifiedFilesCount = CountModifiedFiles();
+            if (!saveFailed)
+            {
+                UpdateStatusInfo();
+            }
+            UpdateInteractionStates();
+        }
+    }
 
-        var applyRes = await Task.Run(() => ZapretService.ApplyListChangesToActiveBypass());
-        if (!string.IsNullOrEmpty(applyRes.Error))
-        {
-            return (false, savedCount, applyRes.Error);
-        }
-
-        string msg;
-        if (applyRes.LocalRestarted || applyRes.ServiceRestarted)
-        {
-            msg = savedCount > 1
-                ? LocalizationService.T($"Сохранено списков: {savedCount}, правила применены", $"Saved {savedCount} lists and applied rules")
-                : LocalizationService.T($"Файл {ActiveItem.FileName} сохранён и применён", $"File {ActiveItem.FileName} saved and applied");
-        }
-        else if (applyRes.ServiceSynced)
-        {
-            msg = savedCount > 1
-                ? LocalizationService.T($"Сохранено списков: {savedCount}, служба синхронизирована", $"Saved {savedCount} lists and synced service")
-                : LocalizationService.T($"Файл {ActiveItem.FileName} сохранён и синхронизирован", $"File {ActiveItem.FileName} saved and synced");
-        }
-        else
-        {
-            msg = savedCount > 1
-                ? LocalizationService.T($"Сохранено списков: {savedCount}", $"Saved {savedCount} lists")
-                : LocalizationService.T($"Файл {ActiveItem.FileName} сохранён", $"File {ActiveItem.FileName} saved");
-        }
-
-        return (true, savedCount, msg);
+    [RelayCommand]
+    private void RetryLoadActiveFile()
+    {
+        if (IsSaving || ActiveItem == null) return;
+        var listsDir = ZapretService.FindListsDirectory();
+        LoadSingleItemFromDisk(ActiveItem, listsDir);
+        LoadActiveItemIntoEditor(ActiveItem);
     }
 
     [RelayCommand]
     private void ResetCurrentFile()
     {
-        if (ActiveItem == null) return;
+        if (ActiveItem == null || IsSaving || HasActiveLoadError) return;
 
         if (_isLargeFileOnDisk.GetValueOrDefault(ActiveItem.FileName, false) ||
             _largeFileBuffers.ContainsKey(ActiveItem.FileName))
@@ -935,6 +1150,7 @@ public partial class ListsViewModel : ObservableObject
             _modifiedLargeFiles.Remove(ActiveItem.FileName);
             _largeFileBuffers.Remove(ActiveItem.FileName);
             _largeNonEmptyCount.Remove(ActiveItem.FileName);
+            BumpRevision(ActiveItem.FileName);
             LoadActiveItemIntoEditor(ActiveItem);
             return;
         }
@@ -942,6 +1158,7 @@ public partial class ListsViewModel : ObservableObject
         if (_originalContent.TryGetValue(ActiveItem.FileName, out var original))
         {
             _bufferedContent[ActiveItem.FileName] = original;
+            BumpRevision(ActiveItem.FileName);
             LoadActiveItemIntoEditor(ActiveItem);
         }
     }

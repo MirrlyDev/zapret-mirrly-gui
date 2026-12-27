@@ -49,14 +49,62 @@ public static class ListFileHelper
         return NormalizeLineEndingsToLf(raw);
     }
 
-    public static void WriteNormalizedText(string filePath, string? content)
+    private static void WriteAtomically(string filePath, Action<StreamWriter> writeAction)
     {
         string? parent = Path.GetDirectoryName(filePath);
         if (!string.IsNullOrEmpty(parent))
             Directory.CreateDirectory(parent);
 
+        string dir = string.IsNullOrEmpty(parent) ? "." : parent;
+        string tmpPath = Path.Combine(dir, Path.GetFileName(filePath) + ".tmp." + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using (var fs = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536))
+            {
+                using (var sw = new StreamWriter(fs, Utf8NoBom, 65536, leaveOpen: true) { NewLine = "\r\n" })
+                {
+                    writeAction(sw);
+                    sw.Flush();
+                }
+
+                fs.Flush(flushToDisk: true);
+            }
+
+            AtomicReplaceFile(tmpPath, filePath);
+        }
+        catch
+        {
+            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+            throw;
+        }
+    }
+
+    private static void AtomicReplaceFile(string tmpPath, string targetPath)
+    {
+        if (File.Exists(targetPath))
+        {
+            try
+            {
+                File.Replace(tmpPath, targetPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
+                return;
+            }
+            catch (FileNotFoundException)
+            {
+                // Target file disappeared concurrently; fall back to atomic rename into place.
+            }
+            catch (IOException ex) when (ex.HResult == unchecked((int)0x80070001) || ex.HResult == unchecked((int)0x80070032))
+            {
+                // Filesystem does not support File.Replace (ERROR_INVALID_FUNCTION / ERROR_NOT_SUPPORTED).
+            }
+        }
+
+        File.Move(tmpPath, targetPath, overwrite: true);
+    }
+
+    public static void WriteNormalizedText(string filePath, string? content)
+    {
         string formatted = FormatForDisk(content);
-        File.WriteAllText(filePath, formatted, Utf8NoBom);
+        WriteAtomically(filePath, sw => sw.Write(formatted));
     }
 
     public static bool AreContentsEquivalent(string? a, string? b)
@@ -140,17 +188,22 @@ public static class ListFileHelper
             try
             {
                 using (var sr = new StreamReader(filePath, Encoding.UTF8, detectEncodingFromByteOrderMarks: true, bufferSize: 65536))
-                using (var ws = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536))
-                using (var sw = new StreamWriter(ws, Utf8NoBom, 65536) { NewLine = "\r\n" })
+                using (var ws = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536))
                 {
-                    string? line;
-                    while ((line = sr.ReadLine()) != null)
+                    using (var sw = new StreamWriter(ws, Utf8NoBom, 65536, leaveOpen: true) { NewLine = "\r\n" })
                     {
-                        sw.WriteLine(line);
+                        string? line;
+                        while ((line = sr.ReadLine()) != null)
+                        {
+                            sw.WriteLine(line);
+                        }
+                        sw.Flush();
                     }
+
+                    ws.Flush(flushToDisk: true);
                 }
 
-                File.Move(tmpPath, filePath, overwrite: true);
+                AtomicReplaceFile(tmpPath, filePath);
                 return true;
             }
             catch
@@ -184,16 +237,13 @@ public static class ListFileHelper
 
     public static void WriteLinesNormalized(string filePath, IEnumerable<string> lines)
     {
-        string? parent = Path.GetDirectoryName(filePath);
-        if (!string.IsNullOrEmpty(parent))
-            Directory.CreateDirectory(parent);
-
-        using var fs = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.Read, 65536);
-        using var sw = new StreamWriter(fs, Utf8NoBom, 65536) { NewLine = "\r\n" };
-        foreach (var line in lines)
+        WriteAtomically(filePath, sw =>
         {
-            sw.WriteLine(line);
-        }
+            foreach (var line in lines)
+            {
+                sw.WriteLine(line);
+            }
+        });
     }
 
     public static int CountNonEmptyLines(string? text)

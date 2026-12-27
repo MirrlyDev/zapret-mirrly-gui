@@ -32,7 +32,6 @@ public sealed partial class ListsPage : Page
 {
     public ListsViewModel ViewModel { get; } = new();
     private bool _isFirstLoad = true;
-    private bool _isSaving = false;
 
     public ListsPage()
     {
@@ -45,13 +44,14 @@ public sealed partial class ListsPage : Page
     {
         DispatcherQueue?.TryEnqueue(() =>
         {
-            if (!ViewModel.HasAnyModified)
+            if (!ViewModel.IsSaving && !ViewModel.HasAnyModified)
                 ViewModel.ReloadFromDisk();
         });
     }
 
     public void ReloadListsAfterMigration()
     {
+        if (ViewModel.IsSaving) return;
         ViewModel.ReloadFromDisk();
     }
 
@@ -70,7 +70,7 @@ public sealed partial class ListsPage : Page
     protected override void OnNavigatedTo(NavigationEventArgs e)
     {
         base.OnNavigatedTo(e);
-        if (!ViewModel.HasAnyModified)
+        if (!ViewModel.IsSaving && !ViewModel.HasAnyModified)
             ViewModel.ReloadFromDisk();
     }
 
@@ -84,28 +84,19 @@ public sealed partial class ListsPage : Page
 
     private async void SaveAndFlash()
     {
-        if (_isSaving) return;
-        _isSaving = true;
-        SaveChangesButton.IsEnabled = false;
-        try
-        {
-            var (success, _, bannerMsg) = await ViewModel.SaveAndApplyAsync();
-            AnimationHelper.ShowInlineBannerAsync(
-                ListsInlineBanner,
-                ListsInlineLabel,
-                bannerMsg,
-                isError: !success);
-            AccessibilityService.Announce(SaveChangesButton, bannerMsg);
-        }
-        finally
-        {
-            SaveChangesButton.IsEnabled = true;
-            _isSaving = false;
-        }
+        if (ViewModel.IsSaving || !ViewModel.CanSave) return;
+        var (success, _, bannerMsg) = await ViewModel.SaveAndApplyAsync();
+        AnimationHelper.ShowInlineBannerAsync(
+            ListsInlineBanner,
+            ListsInlineLabel,
+            bannerMsg,
+            isError: !success);
+        AccessibilityService.Announce(SaveChangesButton, bannerMsg);
     }
 
     private void FindNextButton_Click(object sender, RoutedEventArgs e)
     {
+        if (ViewModel.HasActiveLoadError) return;
         if (ViewModel.IsLargeListMode)
         {
             if (ViewModel.DisplayedLargeRows.Count > 0)
@@ -140,6 +131,7 @@ public sealed partial class ListsPage : Page
 
     private void AddLargeListEntryFromBox()
     {
+        if (!ViewModel.CanEditLargeList) return;
         var addedRow = ViewModel.AddLargeListEntries(QuickAddEntryTextBox.Text);
         if (addedRow == null) return;
 
@@ -153,6 +145,7 @@ public sealed partial class ListsPage : Page
 
     private void DeleteLargeListRow_Click(object sender, RoutedEventArgs e)
     {
+        if (!ViewModel.CanEditLargeList) return;
         if (sender is Button btn && btn.Tag is int sourceIndex)
         {
             ViewModel.DeleteLargeListRow(sourceIndex);
