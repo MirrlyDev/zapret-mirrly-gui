@@ -1093,7 +1093,7 @@ public static class ZapretService
 
     internal static void LogExternal(string message) => Log(message);
 
-    private static void Log(string message)
+    public static void Log(string message)
     {
         var formatted = $"{DateTime.Now:HH:mm:ss} {message}";
         lock (_logHistory)
@@ -1771,7 +1771,7 @@ public static class ZapretService
         }
     }
 
-    public static async Task<(bool UpdateAvailable, string CurrentVersion, string LatestVersion, string DownloadUrl, string StatusText)> CheckForUpdatesAsync()
+    public static async Task<(bool UpdateAvailable, bool IsError, string CurrentVersion, string LatestVersion, string DownloadUrl, string StatusText)> CheckForUpdatesAsync()
     {
         string currentVersion = GetLocalZapretVersion();
         const string fallbackUrl = "https://github.com/Flowseal/zapret-discord-youtube/releases/latest";
@@ -1780,11 +1780,22 @@ public static class ZapretService
         try
         {
             using var client = CreatePinnedHttpClient(TimeSpan.FromSeconds(8));
-            var response = await client.GetAsync(latestReleaseApiUrl);
+            using var response = await client.GetAsync(latestReleaseApiUrl);
 
             if (!response.IsSuccessStatusCode)
             {
-                return (false, currentVersion, currentVersion, fallbackUrl, LocalizationService.T($"Ошибка проверки версии ядра: HTTP {(int)response.StatusCode}", $"Core version check failed: HTTP {(int)response.StatusCode}"));
+                string bodySnippet = "";
+                try { bodySnippet = await response.Content.ReadAsStringAsync(); } catch { }
+                bool isRateLimit = AppUpdateService.IsRateLimitResponse(response, bodySnippet);
+                string errMsg = isRateLimit
+                    ? LocalizationService.T(
+                        $"Превышен лимит запросов GitHub API (HTTP {(int)response.StatusCode}). Повторите позже.",
+                        $"GitHub API rate limit exceeded (HTTP {(int)response.StatusCode}). Try again later.")
+                    : LocalizationService.T(
+                        $"Ошибка проверки версии ядра (HTTP {(int)response.StatusCode}).",
+                        $"Core version check failed (HTTP {(int)response.StatusCode}).");
+                Log($"[UPDATER ERROR] {errMsg}");
+                return (false, true, currentVersion, currentVersion, fallbackUrl, errMsg);
             }
 
             var json = await response.Content.ReadAsStringAsync();
@@ -1800,19 +1811,41 @@ public static class ZapretService
 
             if (string.IsNullOrEmpty(latestVersion))
             {
-                return (false, currentVersion, currentVersion, fallbackUrl, LocalizationService.T("Получен пустой ответ от GitHub Releases.", "Empty response from GitHub Releases."));
+                string errMsg = LocalizationService.T("Получен пустой ответ от GitHub Releases.", "Empty response from GitHub Releases.");
+                Log($"[UPDATER ERROR] {errMsg}");
+                return (false, true, currentVersion, currentVersion, fallbackUrl, errMsg);
             }
 
             if (AppUpdateService.IsNewerVersion(currentVersion, latestVersion))
             {
-                return (true, currentVersion, latestVersion, releaseUrl, LocalizationService.T($"Доступна новая версия Flowseal: {latestVersion}", $"New Flowseal version available: {latestVersion}"));
+                return (true, false, currentVersion, latestVersion, releaseUrl, LocalizationService.T($"Доступна новая версия Flowseal: {latestVersion}", $"New Flowseal version available: {latestVersion}"));
             }
 
-            return (false, currentVersion, currentVersion, fallbackUrl, LocalizationService.T($"Установлена актуальная версия Flowseal ({currentVersion}).", $"Flowseal is up to date ({currentVersion})."));
+            return (false, false, currentVersion, currentVersion, fallbackUrl, LocalizationService.T($"Установлена актуальная версия Flowseal ({currentVersion}).", $"Flowseal is up to date ({currentVersion})."));
+        }
+        catch (JsonException ex)
+        {
+            string errMsg = LocalizationService.T($"Ошибка разбора ответа GitHub (Flowseal): {ex.Message}", $"Failed to parse GitHub response (Flowseal): {ex.Message}");
+            Log($"[UPDATER ERROR] {errMsg}");
+            return (false, true, currentVersion, currentVersion, fallbackUrl, errMsg);
+        }
+        catch (TaskCanceledException)
+        {
+            string errMsg = LocalizationService.T("Превышено время ожидания ответа от GitHub (Flowseal).", "Timed out waiting for GitHub response (Flowseal).");
+            Log($"[UPDATER ERROR] {errMsg}");
+            return (false, true, currentVersion, currentVersion, fallbackUrl, errMsg);
+        }
+        catch (HttpRequestException ex)
+        {
+            string errMsg = LocalizationService.T($"Нет подключения к GitHub (Flowseal): {ex.Message}", $"Unable to connect to GitHub (Flowseal): {ex.Message}");
+            Log($"[UPDATER ERROR] {errMsg}");
+            return (false, true, currentVersion, currentVersion, fallbackUrl, errMsg);
         }
         catch (Exception ex)
         {
-            return (false, currentVersion, currentVersion, fallbackUrl, LocalizationService.T($"Не удалось проверить обновления Flowseal: {ex.Message}", $"Failed to check Flowseal updates: {ex.Message}"));
+            string errMsg = LocalizationService.T($"Не удалось проверить обновления Flowseal: {ex.Message}", $"Failed to check Flowseal updates: {ex.Message}");
+            Log($"[UPDATER ERROR] {errMsg}");
+            return (false, true, currentVersion, currentVersion, fallbackUrl, errMsg);
         }
     }
 }

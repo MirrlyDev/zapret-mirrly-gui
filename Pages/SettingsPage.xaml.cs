@@ -31,6 +31,7 @@ public sealed partial class SettingsPage : Page
     private bool _isLoading = false;
     private bool _isFirstLoad = true;
     private string? _downloadedHostsContent = null;
+    private (bool UpdateAvailable, bool IsError, string CurrentVersion, string LatestVersion, string DownloadUrl, string StatusText)? _lastCoreUpdateResult;
 
     public SettingsPage()
     {
@@ -121,19 +122,44 @@ public sealed partial class SettingsPage : Page
             MinimizeToTrayOnCloseToggle.IsOn = SettingsManager.Instance.MinimizeToTrayOnClose;
             MinimizeToTrayOnMinimizeToggle.IsOn = SettingsManager.Instance.MinimizeToTrayOnMinimize;
             AutoCheckGuiUpdatesToggle.IsOn = SettingsManager.Instance.AutoCheckGuiUpdates;
+            string updateChannel = AppUpdateService.NormalizeUpdateChannel(SettingsManager.Instance.UpdateChannel);
+            foreach (ComboBoxItem item in UpdateChannelComboBox.Items)
+            {
+                if (string.Equals(item.Tag as string, updateChannel, StringComparison.OrdinalIgnoreCase))
+                {
+                    UpdateChannelComboBox.SelectedItem = item;
+                    break;
+                }
+            }
             AutoUpdateDatabaseToggle.IsOn = SettingsManager.Instance.AutoUpdateDatabase;
 
             UpdateServiceStatusInSettings();
 
-            GuiUpdateStatusText.Text = LocalizationService.T(
-                $"Установлена: v{AppUpdateService.CurrentGuiVersion}",
-                $"Installed: v{AppUpdateService.CurrentGuiVersion}");
-            SetBadgeNotChecked(GuiVersionBadge, GuiVersionBadgeText);
+            if (AppUpdateService.LastCheckResult != null)
+            {
+                ApplyGuiUpdateResultToUi(AppUpdateService.LastCheckResult);
+            }
+            else
+            {
+                GuiUpdateStatusText.Text = LocalizationService.T(
+                    $"Установлена: v{AppUpdateService.CurrentGuiVersion}",
+                    $"Installed: v{AppUpdateService.CurrentGuiVersion}");
+                GuiUpdateStatusText.Foreground = ThemeTokens.GetBrush("TextSecondaryBrush");
+                SetBadgeNotChecked(GuiVersionBadge, GuiVersionBadgeText);
+            }
 
-            AppUpdateStatusText.Text = LocalizationService.T(
-                $"Установлена Flowseal: {ZapretService.GetLocalZapretVersion()}",
-                $"Flowseal installed: {ZapretService.GetLocalZapretVersion()}");
-            SetBadgeNotChecked(CoreVersionBadge, CoreVersionBadgeText);
+            if (_lastCoreUpdateResult.HasValue)
+            {
+                ApplyCoreUpdateResultToUi(_lastCoreUpdateResult.Value);
+            }
+            else
+            {
+                AppUpdateStatusText.Text = LocalizationService.T(
+                    $"Установлена Flowseal: {ZapretService.GetLocalZapretVersion()}",
+                    $"Flowseal installed: {ZapretService.GetLocalZapretVersion()}");
+                AppUpdateStatusText.Foreground = ThemeTokens.GetBrush("TextSecondaryBrush");
+                SetBadgeNotChecked(CoreVersionBadge, CoreVersionBadgeText);
+            }
 
             RefreshLocalIpsetAndHostsLabels();
 
@@ -228,23 +254,34 @@ public sealed partial class SettingsPage : Page
             RefreshLocalIpsetAndHostsLabels();
             UpdateServiceStatusInSettings();
             RefreshHotKeysUiState();
-            if (GuiUpdateStatusText != null)
+            if (AppUpdateService.LastCheckResult != null)
+            {
+                ApplyGuiUpdateResultToUi(AppUpdateService.LastCheckResult);
+            }
+            else if (GuiUpdateStatusText != null)
             {
                 GuiUpdateStatusText.Text = LocalizationService.T(
                     $"Установлена: v{AppUpdateService.CurrentGuiVersion}",
                     $"Installed: v{AppUpdateService.CurrentGuiVersion}");
+                GuiUpdateStatusText.Foreground = ThemeTokens.GetBrush("TextSecondaryBrush");
+                SetBadgeNotChecked(GuiVersionBadge, GuiVersionBadgeText);
             }
-            if (AppUpdateStatusText != null)
+
+            if (_lastCoreUpdateResult.HasValue)
+            {
+                ApplyCoreUpdateResultToUi(_lastCoreUpdateResult.Value);
+            }
+            else if (AppUpdateStatusText != null)
             {
                 AppUpdateStatusText.Text = LocalizationService.T(
                     $"Установлена Flowseal: {ZapretService.GetLocalZapretVersion()}",
                     $"Flowseal installed: {ZapretService.GetLocalZapretVersion()}");
+                AppUpdateStatusText.Foreground = ThemeTokens.GetBrush("TextSecondaryBrush");
+                SetBadgeNotChecked(CoreVersionBadge, CoreVersionBadgeText);
             }
-            SetBadgeNotChecked(GuiVersionBadge, GuiVersionBadgeText);
-            SetBadgeNotChecked(CoreVersionBadge, CoreVersionBadgeText);
 
             // Force WinUI 3 ComboBox closed-header display to redraw localized ComboBoxItem strings
-            foreach (var cb in new[] { AppLanguageComboBox, AppThemeComboBox, AppBackdropComboBox, YoutubeWsComboBox })
+            foreach (var cb in new[] { AppLanguageComboBox, AppThemeComboBox, AppBackdropComboBox, YoutubeWsComboBox, UpdateChannelComboBox })
             {
                 if (cb != null && cb.SelectedIndex >= 0)
                 {
@@ -534,12 +571,13 @@ public sealed partial class SettingsPage : Page
             return;
         }
 
+        string tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
+        string tempZip = Path.GetTempFileName();
         try
         {
             var zipFileName = $"zapret_backup_{DateTime.Now:yyyyMMdd_HHmmss}.zip";
             var targetZipPath = Path.Combine(backupDir, zipFileName);
 
-            var tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
             Directory.CreateDirectory(tempDir);
 
             var listsDir = ZapretService.FindListsDirectory();
@@ -551,18 +589,14 @@ public sealed partial class SettingsPage : Page
                     File.Copy(f, Path.Combine(tempLists, Path.GetFileName(f)), true);
             }
 
-            var localAppData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZapretMirrlyGUI");
-            var settingsJson = Path.Combine(localAppData, "settings.json");
+            var settingsJson = SettingsManager.SettingsFilePath;
             if (File.Exists(settingsJson))
                 File.Copy(settingsJson, Path.Combine(tempDir, "settings.json"), true);
 
-            var tempZip = Path.GetTempFileName();
             File.Delete(tempZip);
             System.IO.Compression.ZipFile.CreateFromDirectory(tempDir, tempZip);
 
-            if (File.Exists(targetZipPath)) File.Delete(targetZipPath);
-            File.Move(tempZip, targetZipPath);
-            try { Directory.Delete(tempDir, true); } catch { }
+            SettingsManager.AtomicReplaceFile(tempZip, targetZipPath);
 
             AnimationHelper.ShowInlineBannerAsync(
                 SettingsInlineBanner,
@@ -577,6 +611,11 @@ public sealed partial class SettingsPage : Page
                 SettingsInlineLabel,
                 LocalizationService.T($"Ошибка бэкапа: {ex.Message}", $"Backup error: {ex.Message}"),
                 isError: true);
+        }
+        finally
+        {
+            try { if (File.Exists(tempZip)) File.Delete(tempZip); } catch { }
+            try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
         }
     }
 
@@ -613,36 +652,26 @@ public sealed partial class SettingsPage : Page
 
         if (string.IsNullOrEmpty(selectedFilePath)) return;
 
-        try
+        var importResult = SettingsBackupService.ImportBackupZip(selectedFilePath);
+        if (!importResult.Success)
         {
-            var tempDir = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
-            Directory.CreateDirectory(tempDir);
-            System.IO.Compression.ZipFile.ExtractToDirectory(selectedFilePath, tempDir);
+            AnimationHelper.ShowInlineBannerAsync(
+                SettingsInlineBanner,
+                SettingsInlineLabel,
+                importResult.Message,
+                isError: true,
+                durationMs: 6000);
+            return;
+        }
 
-            var backupSettings = Path.Combine(tempDir, "settings.json");
-            var localAppData = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ZapretMirrlyGUI");
-            if (File.Exists(backupSettings))
-            {
-                Directory.CreateDirectory(localAppData);
-                File.Copy(backupSettings, Path.Combine(localAppData, "settings.json"), true);
-            }
+        if (importResult.RestoredListsCount > 0)
+        {
+            _ = Task.Run(() => ZapretService.ApplyListChangesToActiveBypass());
+            AssetsExtractor.NotifyListsUpdatedExternally();
+        }
 
-            var backupLists = Path.Combine(tempDir, "lists");
-            if (Directory.Exists(backupLists))
-            {
-                SettingsManager.Load();
-                var targetLists = ZapretService.FindListsDirectory();
-                Directory.CreateDirectory(targetLists);
-                foreach (var f in Directory.GetFiles(backupLists))
-                    File.Copy(f, Path.Combine(targetLists, Path.GetFileName(f)), true);
-                ListFileHelper.RepairAllListsInDirectory(targetLists);
-                _ = Task.Run(() => ZapretService.ApplyListChangesToActiveBypass());
-                AssetsExtractor.NotifyListsUpdatedExternally();
-            }
-
-            try { Directory.Delete(tempDir, true); } catch { }
-
-            SettingsManager.Load();
+        if (importResult.RestoredSettings)
+        {
             LocalizationService.SetLanguage(SettingsManager.Instance.AppLanguage, notify: false);
             LoadAllSettingsFromDisk();
             if (App.Current is App myApp && myApp.MainWindowInstance != null)
@@ -652,21 +681,14 @@ public sealed partial class SettingsPage : Page
                 myApp.MainWindowInstance.ApplyTrayIconSettings();
             }
             RefreshLocalizedDynamicLabels();
+        }
 
-            AnimationHelper.ShowInlineBannerAsync(
-                SettingsInlineBanner,
-                SettingsInlineLabel,
-                LocalizationService.T("Настройки и списки восстановлены", "Settings and lists restored"),
-                isError: false);
-        }
-        catch (Exception ex)
-        {
-            AnimationHelper.ShowInlineBannerAsync(
-                SettingsInlineBanner,
-                SettingsInlineLabel,
-                LocalizationService.T($"Ошибка восстановления: {ex.Message}", $"Restore error: {ex.Message}"),
-                isError: true);
-        }
+        AnimationHelper.ShowInlineBannerAsync(
+            SettingsInlineBanner,
+            SettingsInlineLabel,
+            importResult.Message,
+            isError: false,
+            durationMs: 4000);
     }
 
     private async void ReinstallZapretBtn_Click(object sender, RoutedEventArgs e)
@@ -816,6 +838,8 @@ public sealed partial class SettingsPage : Page
             SettingsManager.Instance.MinimizeToTrayOnClose = MinimizeToTrayOnCloseToggle.IsOn;
             SettingsManager.Instance.MinimizeToTrayOnMinimize = MinimizeToTrayOnMinimizeToggle.IsOn;
             SettingsManager.Instance.AutoCheckGuiUpdates = AutoCheckGuiUpdatesToggle.IsOn;
+            SettingsManager.Instance.UpdateChannel = AppUpdateService.NormalizeUpdateChannel(
+                (UpdateChannelComboBox.SelectedItem as ComboBoxItem)?.Tag as string);
             SettingsManager.Instance.AutoUpdateDatabase = AutoUpdateDatabaseToggle.IsOn;
 
             SettingsManager.Instance.AutoHostlist = AutoHostlistToggle.IsOn;
@@ -948,14 +972,35 @@ public sealed partial class SettingsPage : Page
     {
         CheckAppUpdatesBtn.IsEnabled = false;
         AppUpdateStatusText.Text = LocalizationService.T("Проверка GitHub...", "Checking GitHub...");
+        AppUpdateStatusText.Foreground = ThemeTokens.GetBrush("TextSecondaryBrush");
         SetBadgeChecking(CoreVersionBadge, CoreVersionBadgeText);
 
         var result = await ZapretService.CheckForUpdatesAsync();
-        if (result.UpdateAvailable)
+        _lastCoreUpdateResult = result;
+        ApplyCoreUpdateResultToUi(result);
+        CheckAppUpdatesBtn.IsEnabled = true;
+    }
+
+    private void ApplyCoreUpdateResultToUi((bool UpdateAvailable, bool IsError, string CurrentVersion, string LatestVersion, string DownloadUrl, string StatusText) result)
+    {
+        if (AppUpdateStatusText == null || CoreVersionBadge == null || CoreVersionBadgeText == null || DownloadLatestReleaseBtn == null)
+            return;
+
+        if (result.IsError)
+        {
+            AppUpdateStatusText.Text = string.IsNullOrWhiteSpace(result.StatusText)
+                ? LocalizationService.T("Не удалось проверить обновления ядра Flowseal.", "Failed to check Flowseal core updates.")
+                : result.StatusText;
+            AppUpdateStatusText.Foreground = ThemeTokens.GetBrush("StatusDangerBrush");
+            DownloadLatestReleaseBtn.Visibility = Visibility.Collapsed;
+            SetBadgeError(CoreVersionBadge, CoreVersionBadgeText);
+        }
+        else if (result.UpdateAvailable)
         {
             AppUpdateStatusText.Text = LocalizationService.T(
                 $"Текущая: {result.CurrentVersion}  •  Доступна: {result.LatestVersion}",
                 $"Current: {result.CurrentVersion}  •  Available: {result.LatestVersion}");
+            AppUpdateStatusText.Foreground = ThemeTokens.GetBrush("TextSecondaryBrush");
             DownloadLatestReleaseBtn.NavigateUri = new Uri(result.DownloadUrl);
             DownloadLatestReleaseBtn.Visibility = Visibility.Visible;
             SetBadgeUpdateAvailable(CoreVersionBadge, CoreVersionBadgeText, result.LatestVersion);
@@ -965,42 +1010,70 @@ public sealed partial class SettingsPage : Page
             AppUpdateStatusText.Text = LocalizationService.T(
                 $"Установлена: {result.CurrentVersion}  •  Актуально",
                 $"Installed: {result.CurrentVersion}  •  Up to date");
+            AppUpdateStatusText.Foreground = ThemeTokens.GetBrush("TextSecondaryBrush");
             DownloadLatestReleaseBtn.Visibility = Visibility.Collapsed;
             SetBadgeUpToDate(CoreVersionBadge, CoreVersionBadgeText);
         }
-        CheckAppUpdatesBtn.IsEnabled = true;
     }
 
     private async void CheckGuiUpdatesBtn_Click(object sender, RoutedEventArgs e)
     {
         CheckGuiUpdatesBtn.IsEnabled = false;
         GuiUpdateStatusText.Text = LocalizationService.T("Проверка GitHub...", "Checking GitHub...");
+        GuiUpdateStatusText.Foreground = ThemeTokens.GetBrush("TextSecondaryBrush");
         SetBadgeChecking(GuiVersionBadge, GuiVersionBadgeText);
 
-        var result = await AppUpdateService.CheckForGuiUpdatesAsync();
+        string selectedChannel = AppUpdateService.NormalizeUpdateChannel(
+            (UpdateChannelComboBox.SelectedItem as ComboBoxItem)?.Tag as string ?? SettingsManager.Instance.UpdateChannel);
+        var result = await AppUpdateService.CheckForGuiUpdatesAsync(selectedChannel);
         CheckGuiUpdatesBtn.IsEnabled = true;
 
-        if (result.UpdateAvailable)
-        {
-            GuiUpdateStatusText.Text = LocalizationService.T(
-                $"Текущая: v{AppUpdateService.CurrentGuiVersion}  •  Доступна: {result.LatestVersion}",
-                $"Current: v{AppUpdateService.CurrentGuiVersion}  •  Available: {result.LatestVersion}");
-            SetBadgeUpdateAvailable(GuiVersionBadge, GuiVersionBadgeText, result.LatestVersion);
-        }
-        else
-        {
-            GuiUpdateStatusText.Text = LocalizationService.T(
-                $"Установлена: v{AppUpdateService.CurrentGuiVersion}  •  Актуально",
-                $"Installed: v{AppUpdateService.CurrentGuiVersion}  •  Up to date");
-            SetBadgeUpToDate(GuiVersionBadge, GuiVersionBadgeText);
-        }
+        ApplyGuiUpdateResultToUi(result);
 
         var mainWindow = (App.Current as App)?.MainWindowInstance;
         if (mainWindow != null)
         {
             mainWindow.UpdateSidebarStatus(result);
-            if (result.UpdateAvailable)
+            mainWindow.RefreshTrayUpdateStatus();
+            if (!result.IsError && result.UpdateAvailable)
                 mainWindow.ShowUpdateModal(result);
+        }
+    }
+
+    private void ApplyGuiUpdateResultToUi(GuiUpdateResult result)
+    {
+        if (GuiUpdateStatusText == null || GuiVersionBadge == null || GuiVersionBadgeText == null)
+            return;
+
+        if (result.IsError)
+        {
+            GuiUpdateStatusText.Text = string.IsNullOrWhiteSpace(result.StatusText)
+                ? result.ErrorMessage
+                : result.StatusText;
+            GuiUpdateStatusText.Foreground = ThemeTokens.GetBrush("StatusDangerBrush");
+            SetBadgeError(GuiVersionBadge, GuiVersionBadgeText);
+        }
+        else if (result.UpdateAvailable)
+        {
+            string kind = result.IsPrerelease
+                ? LocalizationService.T("Предрелиз", "Pre-release")
+                : LocalizationService.T("Релиз", "Release");
+            GuiUpdateStatusText.Text = LocalizationService.T(
+                $"Текущая: v{AppUpdateService.CurrentGuiVersion}  •  Доступна: {result.LatestVersion} ({kind})",
+                $"Current: v{AppUpdateService.CurrentGuiVersion}  •  Available: {result.LatestVersion} ({kind})");
+            GuiUpdateStatusText.Foreground = ThemeTokens.GetBrush("TextSecondaryBrush");
+            SetBadgeUpdateAvailable(GuiVersionBadge, GuiVersionBadgeText, result.LatestVersion);
+        }
+        else
+        {
+            string channelLabel = result.Channel == AppUpdateService.UpdateChannelPrerelease ? "Pre-release" : "Stable";
+            GuiUpdateStatusText.Text = result.NoEligibleReleases
+                ? result.StatusText
+                : LocalizationService.T(
+                    $"Установлена: v{AppUpdateService.CurrentGuiVersion}  •  Актуально ({channelLabel})",
+                    $"Installed: v{AppUpdateService.CurrentGuiVersion}  •  Up to date ({channelLabel})");
+            GuiUpdateStatusText.Foreground = ThemeTokens.GetBrush("TextSecondaryBrush");
+            SetBadgeUpToDate(GuiVersionBadge, GuiVersionBadgeText);
         }
     }
 

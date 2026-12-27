@@ -1,7 +1,9 @@
 using System;
-using System.IO;
-using System.Text.Json;
 using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text.Json;
 
 namespace ZapretMirrlyGUI.Services;
 
@@ -52,6 +54,7 @@ public class AppSettings
 
     // GUI update settings
     public bool AutoCheckGuiUpdates { get; set; } = true;
+    public string UpdateChannel { get; set; } = "stable"; // stable | prerelease
     public string SkippedGuiVersion { get; set; } = "";
     public DateTime SkippedGuiVersionTime { get; set; } = DateTime.MinValue;
 
@@ -101,6 +104,9 @@ public static class SettingsManager
         "ZapretMirrlyGUI"
     );
     private static readonly string FilePath = Path.Combine(FolderPath, "settings.json");
+    private static readonly HashSet<string> KnownPropertyNames = new(
+        typeof(AppSettings).GetProperties(BindingFlags.Public | BindingFlags.Instance).Select(p => p.Name),
+        StringComparer.OrdinalIgnoreCase);
 
     private static AppSettings _settings = new();
 
@@ -109,33 +115,213 @@ public static class SettingsManager
         Load();
     }
 
+    public static string SettingsFilePath => FilePath;
     public static AppSettings Instance => _settings;
+
+    public static void AtomicReplaceFile(string tmpPath, string targetPath)
+    {
+        if (File.Exists(targetPath))
+        {
+            try
+            {
+                File.Replace(tmpPath, targetPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
+                return;
+            }
+            catch (FileNotFoundException)
+            {
+                // Target file disappeared concurrently; fall back to overwrite move.
+            }
+            catch (IOException ex) when (ex.HResult == unchecked((int)0x80070001) || ex.HResult == unchecked((int)0x80070032))
+            {
+                // Filesystem does not support File.Replace (ERROR_INVALID_FUNCTION / ERROR_NOT_SUPPORTED).
+            }
+        }
+
+        File.Move(tmpPath, targetPath, overwrite: true);
+    }
+
+    public static bool TryValidateSettingsJson(string? json, out AppSettings? parsed, out string error)
+    {
+        parsed = null;
+        error = "";
+
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            error = LocalizationService.T(
+                "Файл settings.json пуст.",
+                "settings.json is empty.");
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                error = LocalizationService.T(
+                    "Файл settings.json должен содержать JSON-объект.",
+                    "settings.json must contain a JSON object.");
+                return false;
+            }
+
+            bool hasKnownProperty = false;
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (KnownPropertyNames.Contains(prop.Name))
+                {
+                    hasKnownProperty = true;
+                    break;
+                }
+            }
+
+            if (!hasKnownProperty)
+            {
+                error = LocalizationService.T(
+                    "Файл settings.json не содержит известных параметров приложения.",
+                    "settings.json does not contain any recognized application settings.");
+                return false;
+            }
+        }
+        catch (JsonException ex)
+        {
+            error = LocalizationService.T(
+                $"Повреждённый JSON в settings.json: {ex.Message}",
+                $"Invalid JSON in settings.json: {ex.Message}");
+            return false;
+        }
+
+        try
+        {
+            var candidate = JsonSerializer.Deserialize<AppSettings>(json);
+            if (candidate == null)
+            {
+                error = LocalizationService.T(
+                    "Не удалось десериализовать settings.json.",
+                    "Failed to deserialize settings.json.");
+                return false;
+            }
+
+            candidate.UpdateChannel = AppUpdateService.NormalizeUpdateChannel(candidate.UpdateChannel);
+            parsed = candidate;
+            return true;
+        }
+        catch (JsonException ex)
+        {
+            error = LocalizationService.T(
+                $"Несовместимые значения в settings.json: {ex.Message}",
+                $"Incompatible values in settings.json: {ex.Message}");
+            return false;
+        }
+    }
+
+    public static bool TryValidateSettingsFile(string filePath, out AppSettings? parsed, out string error)
+    {
+        parsed = null;
+        error = "";
+
+        try
+        {
+            if (!File.Exists(filePath))
+            {
+                error = LocalizationService.T(
+                    "Файл settings.json не найден.",
+                    "settings.json file not found.");
+                return false;
+            }
+
+            var json = File.ReadAllText(filePath, ListFileHelper.Utf8NoBom);
+            return TryValidateSettingsJson(json, out parsed, out error);
+        }
+        catch (Exception ex)
+        {
+            error = LocalizationService.T(
+                $"Ошибка чтения settings.json: {ex.Message}",
+                $"Failed to read settings.json: {ex.Message}");
+            return false;
+        }
+    }
+
+    public static bool TryReplaceSettingsFromValidatedFile(string stagedTempFilePath, out string error, string? targetFilePathOverride = null)
+    {
+        if (!TryValidateSettingsFile(stagedTempFilePath, out var parsed, out error) || parsed == null)
+            return false;
+
+        string targetPath = targetFilePathOverride ?? FilePath;
+        string? targetDir = Path.GetDirectoryName(targetPath);
+        if (string.IsNullOrEmpty(targetDir))
+            targetDir = FolderPath;
+
+        string tmpPath = Path.Combine(targetDir, $"{Path.GetFileName(targetPath)}.tmp.{Guid.NewGuid():N}");
+        try
+        {
+            Directory.CreateDirectory(targetDir);
+            var normalizedJson = JsonSerializer.Serialize(parsed, new JsonSerializerOptions { WriteIndented = true });
+            using (var fs = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                using (var sw = new StreamWriter(fs, ListFileHelper.Utf8NoBom, 4096, leaveOpen: true))
+                {
+                    sw.Write(normalizedJson);
+                    sw.Flush();
+                }
+                fs.Flush(flushToDisk: true);
+            }
+
+            AtomicReplaceFile(tmpPath, targetPath);
+            if (targetFilePathOverride == null)
+            {
+                _settings = parsed;
+            }
+            return true;
+        }
+        catch (Exception ex)
+        {
+            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+            error = LocalizationService.T(
+                $"Не удалось заменить рабочий settings.json: {ex.Message}",
+                $"Failed to replace working settings.json: {ex.Message}");
+            return false;
+        }
+    }
 
     public static void Load()
     {
-        try
+        if (!File.Exists(FilePath))
+            return;
+
+        if (TryValidateSettingsFile(FilePath, out var loaded, out var error) && loaded != null)
         {
-            if (File.Exists(FilePath))
-            {
-                var json = File.ReadAllText(FilePath);
-                var loaded = JsonSerializer.Deserialize<AppSettings>(json);
-                if (loaded != null)
-                {
-                    _settings = loaded;
-                }
-            }
+            _settings = loaded;
         }
-        catch { }
+        else
+        {
+            ZapretService.Log($"[SETTINGS ERROR] Не удалось загрузить {FilePath}: {error}");
+        }
     }
 
     public static void Save()
     {
+        string tmpPath = Path.Combine(FolderPath, $"settings.json.tmp.{Guid.NewGuid():N}");
         try
         {
             Directory.CreateDirectory(FolderPath);
+            _settings.UpdateChannel = AppUpdateService.NormalizeUpdateChannel(_settings.UpdateChannel);
             var json = JsonSerializer.Serialize(_settings, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(FilePath, json);
+            using (var fs = new FileStream(tmpPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                using (var sw = new StreamWriter(fs, ListFileHelper.Utf8NoBom, 4096, leaveOpen: true))
+                {
+                    sw.Write(json);
+                    sw.Flush();
+                }
+                fs.Flush(flushToDisk: true);
+            }
+
+            AtomicReplaceFile(tmpPath, FilePath);
         }
-        catch { }
+        catch (Exception ex)
+        {
+            try { if (File.Exists(tmpPath)) File.Delete(tmpPath); } catch { }
+            ZapretService.Log($"[SETTINGS ERROR] Не удалось сохранить {FilePath}: {ex.Message}");
+        }
     }
 }

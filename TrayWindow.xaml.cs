@@ -321,7 +321,7 @@ public sealed partial class TrayWindow : Window
     public void UpdateTrayUpdateStatus()
     {
         var result = AppUpdateService.LastCheckResult;
-        bool hasUpdate = result != null && result.UpdateAvailable;
+        bool hasUpdate = result != null && !result.IsError && result.UpdateAvailable;
 
         if (hasUpdate)
         {

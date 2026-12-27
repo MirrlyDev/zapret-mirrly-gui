@@ -627,15 +627,9 @@ public sealed partial class MainWindow : Window
         {
             UpdateSidebarStatus(AppUpdateService.LastCheckResult);
         }
-        else if (UpdateStatusItem != null)
+        else
         {
-            UpdateStatusItem.Content = LocalizationService.T("Версия актуальна", "Up to date");
-            if (UpdateTooltipTitle != null)
-                UpdateTooltipTitle.Text = LocalizationService.T("Приложение актуально", "Application is up to date");
-            if (UpdateTooltipDesc != null)
-                UpdateTooltipDesc.Text = LocalizationService.T(
-                    $"Установлена версия Zapret Mirrly GUI v{AppUpdateService.CurrentGuiVersion}.",
-                    $"Zapret Mirrly GUI v{AppUpdateService.CurrentGuiVersion} is installed.");
+            UpdateSidebarUncheckedStatus();
         }
 
         _trayWindow?.ApplyLanguage();
@@ -806,14 +800,19 @@ public sealed partial class MainWindow : Window
 
     private async Task CheckForGUIUpdatesOnStartupAsync()
     {
-        var result = await AppUpdateService.CheckForGuiUpdatesAsync();
+        if (!SettingsManager.Instance.AutoCheckGuiUpdates)
+        {
+            ZapretService.Log("[UPDATER] Автопроверка обновлений GUI отключена в настройках; сетевой запрос к GitHub не выполнялся.");
+            UpdateSidebarUncheckedStatus();
+            _trayWindow?.UpdateTrayUpdateStatus();
+            return;
+        }
+
+        var result = await AppUpdateService.CheckForGuiUpdatesAsync(SettingsManager.Instance.UpdateChannel);
         UpdateSidebarStatus(result);
         _trayWindow?.UpdateTrayUpdateStatus();
 
-        if (!SettingsManager.Instance.AutoCheckGuiUpdates)
-            return;
-
-        if (result.UpdateAvailable)
+        if (!result.IsError && result.UpdateAvailable)
         {
             if (SettingsManager.Instance.SkippedGuiVersion == result.LatestVersion)
             {
@@ -832,11 +831,59 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    public void RefreshTrayUpdateStatus() => _trayWindow?.UpdateTrayUpdateStatus();
+
+    public void UpdateSidebarUncheckedStatus()
+    {
+        if (UpdateStatusItem == null) return;
+
+        UpdateStatusIcon.Glyph = "\uE946";
+        UpdateStatusIcon.Foreground = ThemeTokens.GetBrush("TextSecondaryBrush");
+        UpdateStatusItem.Content = LocalizationService.T(
+            $"Версия v{AppUpdateService.CurrentGuiVersion}",
+            $"Version v{AppUpdateService.CurrentGuiVersion}");
+
+        if (UpdateTooltipIcon != null)
+        {
+            UpdateTooltipIcon.Glyph = "\uE946";
+            UpdateTooltipIcon.Foreground = ThemeTokens.GetBrush("TextSecondaryBrush");
+        }
+        if (UpdateTooltipTitle != null)
+        {
+            UpdateTooltipTitle.Text = LocalizationService.T(
+                $"Версия v{AppUpdateService.CurrentGuiVersion}",
+                $"Version v{AppUpdateService.CurrentGuiVersion}");
+        }
+        if (UpdateTooltipDesc != null)
+        {
+            UpdateTooltipDesc.Text = !SettingsManager.Instance.AutoCheckGuiUpdates
+                ? LocalizationService.T(
+                    "Автопроверка обновлений отключена.",
+                    "Automatic update checks are disabled.")
+                : LocalizationService.T(
+                    $"Установлена версия Zapret Mirrly GUI v{AppUpdateService.CurrentGuiVersion}.",
+                    $"Zapret Mirrly GUI v{AppUpdateService.CurrentGuiVersion} is installed.");
+        }
+    }
+
     public void UpdateSidebarStatus(GuiUpdateResult result)
     {
         if (result == null) return;
 
-        if (result.UpdateAvailable)
+        if (result.IsError)
+        {
+            UpdateStatusIcon.Glyph = "\uE783";
+            UpdateStatusIcon.Foreground = ThemeTokens.GetBrush("StatusDangerBrush");
+            UpdateStatusItem.Content = LocalizationService.T("Ошибка проверки", "Update check failed");
+
+            UpdateTooltipIcon.Glyph = "\uE783";
+            UpdateTooltipIcon.Foreground = ThemeTokens.GetBrush("StatusDangerBrush");
+            UpdateTooltipTitle.Text = LocalizationService.T("Ошибка проверки обновлений", "Update check failed");
+            UpdateTooltipDesc.Text = !string.IsNullOrWhiteSpace(result.StatusText)
+                ? result.StatusText
+                : result.ErrorMessage;
+        }
+        else if (result.UpdateAvailable)
         {
             UpdateStatusIcon.Glyph = "\uE896";
             UpdateStatusIcon.Foreground = ThemeTokens.GetBrush("StatusWarningBrush");
@@ -858,16 +905,18 @@ public sealed partial class MainWindow : Window
             UpdateTooltipIcon.Glyph = "\uE930";
             UpdateTooltipIcon.Foreground = ThemeTokens.GetBrush("StatusSuccessBrush");
             UpdateTooltipTitle.Text = LocalizationService.T("Приложение актуально", "Application is up to date");
-            UpdateTooltipDesc.Text = LocalizationService.T(
-                $"Установлена версия Zapret Mirrly GUI v{AppUpdateService.CurrentGuiVersion}.",
-                $"Zapret Mirrly GUI v{AppUpdateService.CurrentGuiVersion} is installed.");
+            UpdateTooltipDesc.Text = !string.IsNullOrWhiteSpace(result.StatusText)
+                ? result.StatusText
+                : LocalizationService.T(
+                    $"Установлена версия Zapret Mirrly GUI v{AppUpdateService.CurrentGuiVersion}.",
+                    $"Zapret Mirrly GUI v{AppUpdateService.CurrentGuiVersion} is installed.");
         }
     }
 
     private void UpdateStatusItem_Tapped()
     {
         var result = AppUpdateService.LastCheckResult;
-        if (result != null && result.UpdateAvailable)
+        if (result != null && !result.IsError && result.UpdateAvailable)
             ShowUpdateModal(result);
         else
             ShowCurrentVersionModal();
@@ -886,7 +935,9 @@ public sealed partial class MainWindow : Window
 
     public void ShowCurrentVersionModal()
     {
-        var changelog = AppUpdateService.LastCheckResult?.Changelog;
+        var changelog = AppUpdateService.LastCheckResult is { IsError: false } lastOk
+            ? lastOk.Changelog
+            : null;
         if (string.IsNullOrWhiteSpace(changelog))
         {
             changelog = LocalizationService.T(
@@ -2160,6 +2211,8 @@ Changes since v2.1.4:
 
         if (AppUpdateService.LastCheckResult != null)
             UpdateSidebarStatus(AppUpdateService.LastCheckResult);
+        else
+            UpdateSidebarUncheckedStatus();
 
         if (!string.IsNullOrEmpty(_lastChangelogMarkdown) && UpdateNotificationOverlay.Visibility == Visibility.Visible)
             PopulateRichTextBlockWithMarkdown(UpdateChangelogText, _lastChangelogMarkdown);

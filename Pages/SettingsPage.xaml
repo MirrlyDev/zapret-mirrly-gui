@@ -566,7 +566,7 @@
                                     <FontIcon Grid.Column="0" Glyph="&#xE7F4;" FontSize="15" Foreground="{ThemeResource BrandAccentBrush}" VerticalAlignment="Center" />
                                     <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
                                         <TextBlock Text="Zapret Mirrly GUI" FontWeight="SemiBold" Style="{StaticResource MirrlyTextMediumStyle}" />
-                                        <TextBlock x:Name="GuiUpdateStatusText" Text="Проверка..." Style="{StaticResource MirrlyTextSmallStyle}" />
+                                        <TextBlock x:Name="GuiUpdateStatusText" Text="Проверка..." Style="{StaticResource MirrlyTextSmallStyle}" TextWrapping="Wrap" />
                                     </StackPanel>
                                     <Border x:Name="GuiVersionBadge" Grid.Column="2" CornerRadius="4" Padding="8,3" VerticalAlignment="Center">
                                         <TextBlock x:Name="GuiVersionBadgeText" Text="НЕ ПРОВЕРЕНО" FontSize="10" FontWeight="SemiBold" />
@@ -583,7 +583,7 @@
                                     <FontIcon Grid.Column="0" Glyph="&#xE950;" FontSize="15" Foreground="{ThemeResource TextSecondaryBrush}" VerticalAlignment="Center" />
                                     <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
                                         <TextBlock Text="Ядро Flowseal (winws2)" FontWeight="SemiBold" Style="{StaticResource MirrlyTextMediumStyle}" />
-                                        <TextBlock x:Name="AppUpdateStatusText" Text="Проверка..." Style="{StaticResource MirrlyTextSmallStyle}" />
+                                        <TextBlock x:Name="AppUpdateStatusText" Text="Проверка..." Style="{StaticResource MirrlyTextSmallStyle}" TextWrapping="Wrap" />
                                     </StackPanel>
                                     <Border x:Name="CoreVersionBadge" Grid.Column="2" CornerRadius="4" Padding="8,3" VerticalAlignment="Center">
                                         <TextBlock x:Name="CoreVersionBadgeText" Text="НЕ ПРОВЕРЕНО" FontSize="10" FontWeight="SemiBold" />
@@ -650,6 +650,19 @@
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                                     <TextBlock Grid.Column="0" Text="Проверять обновления Zapret Mirrly GUI" Style="{StaticResource MirrlyTextMediumStyle}" VerticalAlignment="Center" />
                                     <ToggleSwitch Grid.Column="1" x:Name="AutoCheckGuiUpdatesToggle" OnContent="" OffContent="" MinWidth="0" AutomationProperties.Name="Проверять обновления Zapret Mirrly GUI" />
+                                </Grid>
+
+                                <Border Style="{StaticResource HairlineDividerStyle}" />
+
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="Канал обновлений GUI" Style="{StaticResource MirrlyTextMediumStyle}" VerticalAlignment="Center" />
+                                        <TextBlock Text="Stable — только стабильные релизы; Pre-release — включая тестовые сборки" Style="{StaticResource MirrlyTextSmallStyle}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <ComboBox Grid.Column="1" x:Name="UpdateChannelComboBox" Width="220" VerticalAlignment="Center" AutomationProperties.Name="Канал обновлений GUI">
+                                        <ComboBoxItem Content="Стабильный (Stable)" Tag="stable" />
+                                        <ComboBoxItem Content="Экспериментальный (Pre-release)" Tag="prerelease" />
+                                    </ComboBox>
                                 </Grid>
 
                                 <Border Style="{StaticResource HairlineDividerStyle}" />
